@@ -637,6 +637,10 @@ class MainActivity : AppCompatActivity() {
         headerRow.visibility = if (tv) View.VISIBLE else View.GONE
         // 底部按键提示在直播域内常驻：频道列表页、播放页都要有（播放页提示的是左右键换源/返回），
         // 只有「我的」页没有，所以这里只排除「我的」页。
+        // 播放页底部状态栏会随顶部信息条自动淡出；回到列表/我的页必须复位成
+        // 「可见 + 完全不透明」，否则会带着上次播放残留的 alpha=0 变成一片空白。
+        tvStatusBar.animate().cancel()
+        tvStatusBar.alpha = 1f
         tvStatusBar.visibility = if (tv && pageMine.visibility != View.VISIBLE) View.VISIBLE else View.GONE
         updateKeyHints()   // 播放页/列表页的按键提示文案不同，切页后必须重设
         heroCard.visibility = if (tv) View.GONE else View.VISIBLE
@@ -3046,6 +3050,9 @@ class MainActivity : AppCompatActivity() {
             topPanel.alpha = 0f
         }
         if (topPanel.alpha < 1f) topPanel.animate().alpha(1f).setDuration(160L).start()
+        // TV 底部状态栏（频道/节目/线路 + 遥控器提示）跟顶部条同进同退：
+        // 直播时它同样压在画面上，用户看几秒就够了，按键/换台再唤出。
+        showTvStatusBar()
         if (autoHideMs > 0L) uiHandler.postDelayed(overlayHideRunnable, autoHideMs)
     }
 
@@ -3064,10 +3071,50 @@ class MainActivity : AppCompatActivity() {
         // （设置里的「显示调试信息」只决定状态条里写不写缓冲/丢帧，不影响自动隐藏；
         //   否则开了调试就等于这条永远收不掉，用户看到的就是「只有它没隐藏」）
         statsBar.visibility = View.GONE
+        // TV 底部状态栏一起收：直播时它同样一直压在画面底部（频道名/节目/线路 + 按键提示），
+        // 看几秒就够了；按键、换台、触摸再唤出（见 showTvStatusBar）。
+        hideTvStatusBar()
         topPanel.animate().cancel()
         topPanel.animate().alpha(0f).setDuration(200L).withEndAction {
             if (!overlayVisible) topPanel.visibility = View.INVISIBLE
         }.start()
+    }
+
+    /**
+     * TV 播放页底部状态栏淡出/淡入。
+     *
+     * 这一条只在 TV（leanback）布局、且处于播放页时参与自动隐藏：
+     *  - 列表页不隐藏：那里需要在底部提示「OK 进入 / ↑↓ 选择」这类导航按键；
+     *  - 手机不隐藏：手机没有这条状态栏（GONE），调用直接返回；
+     *  - 播放页隐藏：只留画面，按键/换台/触摸时由 showOverlay 一并唤出、再重新计时。
+     *
+     * 用 alpha + INVISIBLE 而不是 GONE：GONE 会让根布局重新测量，
+     * 而这条正好贴着画面底边，重排一次就可能带出一下细微跳动。
+     */
+    private fun hideTvStatusBar() {
+        if (!::tvStatusBar.isInitialized) return
+        if (!isTvUi()) return
+        if (tvStatusBar.visibility != View.VISIBLE) return
+        tvStatusBar.animate().cancel()
+        tvStatusBar.animate().alpha(0f).setDuration(220L).withEndAction {
+            // 收起过程中又被 showTvStatusBar 唤出时，这里不能再把它藏起来
+            if (tvStatusBar.alpha == 0f) tvStatusBar.visibility = View.INVISIBLE
+        }.start()
+    }
+
+    /** TV 播放页底部状态栏显示/唤出（幂等，可重复调用） */
+    private fun showTvStatusBar() {
+        if (!::tvStatusBar.isInitialized) return
+        if (!isTvUi()) return
+        if (pageMine.visibility == View.VISIBLE) return
+        tvStatusBar.animate().cancel()
+        if (tvStatusBar.visibility != View.VISIBLE) {
+            tvStatusBar.visibility = View.VISIBLE
+            tvStatusBar.alpha = 0f
+        }
+        if (tvStatusBar.alpha < 1f) {
+            tvStatusBar.animate().alpha(1f).setDuration(160L).start()
+        }
     }
 
     private fun showPlayerPage() {
