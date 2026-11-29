@@ -121,6 +121,8 @@ class MainActivity : AppCompatActivity() {
     private var sourceRefreshLastResult = "尚未刷新"
     /** 直播页上/下滑或遥控上/下键换台的防抖时间戳 */
     private var lastLiveSwitchMs = 0L
+    /** 已经预热过的 host:port → 时间戳：同一个源在短时间内不重复握手 */
+    private val prewarmedHosts = java.util.concurrent.ConcurrentHashMap<String, Long>()
     /** 直播页长按确认键呼出的频道选择浮层 */
     private var pickerDialog: ChannelPickerDialog? = null
     /** 长按确认键的定时器：到点即弹频道表 */
@@ -1699,6 +1701,9 @@ class MainActivity : AppCompatActivity() {
         }
         currentChannel = channel
         repo.setLastChannelName(channel.name)
+        // 顺手把相邻两台预热掉：下一次按上下键时，目标台的域名解析和握手多半已经做完，
+        // 「按下」到「出画」之间就只剩拉流 + 解码。这是唯一能提前而不是事后补救的加速点。
+        prewarmNeighbors(channel)
         // 换台计时起点：拨到「真正要去打开这一台」这一刻，界面上能查到实际耗时
         if (playSettings.forceVlc) {
             switchStartedAt = android.os.SystemClock.elapsedRealtime()
@@ -1813,8 +1818,16 @@ class MainActivity : AppCompatActivity() {
         // 内核耗时与总耗时之差 = 界面侧（抓帧、贴图、停 Exo）的开销。
         // 复用路径已经不再抓帧贴图，这个差值正常应该只有几十毫秒。
         val kernel = fallbackPlayer?.lastSwitchKernelMs ?: 0L
+        // 流类型也标出来：HLS 要下 playlist + 分片，裸 TS 只等首个关键帧，
+        // 两者的起播下限差一大截。看一眼就知道「这 2 秒在等什么」，不用再猜。
+        val kind = when {
+            fallbackPlayer == null -> ""
+            fallbackPlayer?.lastStreamWasHls == true -> "hls"
+            else -> "ts"
+        }
         val detail = when {
             mode.isEmpty() -> ""
+            kernel > 0L && kind.isNotEmpty() -> "（$mode·内核${fmt(kernel)}·$kind）"
             kernel > 0L -> "（$mode·内核${fmt(kernel)}）"
             else -> "（$mode）"
         }
@@ -1853,15 +1866,27 @@ class MainActivity : AppCompatActivity() {
      * 为什么值得：盒子走 2.4G WiFi，DNS + 握手常常要 100~300ms，而 VLC 起来后还要再付
      * 一次同样的开销。这段时间界面本来就在忙着切页、刷文案，正好并行盖住。
      * 连上就立刻关掉、不发任何数据，不占服务端会话；任何异常一律吞掉，绝不影响播放。
+     *
+     * 同一个 host 在 [PREWARM_DEDUP_MS] 内只做一次：连着换台时相邻频道绝大多数同源，
+     * 没必要每次都重新握手；也避免连续换台堆出一串后台 socket。
      */
     private fun prewarmStream(url: String?) {
         if (url.isNullOrBlank()) return
+        val hostPort = runCatching {
+            val u = java.net.URL(url)
+            val h = u.host ?: return@runCatching null
+            val p = if (u.port > 0) u.port else u.defaultPort
+            if (p <= 0) return@runCatching null
+            h to p
+        }.getOrNull() ?: return
+        val (host, port) = hostPort
+        val key = "$host:$port"
+        val now = System.currentTimeMillis()
+        val last = prewarmedHosts[key]
+        if (last != null && now - last < PREWARM_DEDUP_MS) return
+        prewarmedHosts[key] = now
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching {
-                val u = java.net.URL(url)
-                val host = u.host ?: return@runCatching
-                val port = if (u.port > 0) u.port else u.defaultPort
-                if (port <= 0) return@runCatching
                 // 解析：填满本进程的 DNS 缓存，VLC 再解析就是命中
                 java.net.InetAddress.getByName(host)
                 // 握手：连上即关（不发送请求，避免在服务端留下一个会话）
@@ -1869,6 +1894,26 @@ class MainActivity : AppCompatActivity() {
                     s.connect(java.net.InetSocketAddress(host, port), PREWARM_CONNECT_TIMEOUT_MS)
                 }
             }
+        }
+    }
+
+    /**
+     * 顺手把「相邻频道」也预热掉。
+     *
+     * 换台几乎总是按上下键一台一台走，所以「下一台」「上一台」的成功率极高。
+     * 在真的按下之前把这两台的 DNS/握手做完，按键那一刻就只剩拉流 + 解码 ——
+     * 这才是唯一能提前、而不是事后补救的加速点（其它环节都在按下之后才发生）。
+     *
+     * 只连不放（不发 HTTP 请求），不占服务端会话，成本就是两次握手。
+     */
+    private fun prewarmNeighbors(from: Channel) {
+        val list = filteredChannels
+        if (list.size < 2) return
+        val i = list.indexOfFirst { it === from }
+        if (i < 0) return
+        for (d in intArrayOf(1, -1)) {
+            val j = i + d
+            if (j in list.indices) prewarmStream(list[j].sources.firstOrNull()?.url)
         }
     }
 
@@ -2681,13 +2726,10 @@ class MainActivity : AppCompatActivity() {
     private fun vlcCachingMs(): Int {
         val s = playSettings.liveDelayS
         if (s > 0) return (s * 1000).coerceIn(4_000, 15_000)
-        // 全程 VLC 档：VLC 的开播等待 ≈ 缓存厚度（要先攒够这么多数据才开播），
-        // 8 秒缓存等于每次点开频道先干等一两秒。这一档用户要的是「点开就出画」。
+        // 全程 VLC 档：缓存厚度按设备给，理由见两个常量上的注释。
+        // 关键结论：这个值主要影响「播放中稳不稳」，对起播的影响远小于直觉 ——
+        // 所以换台速度靠 HLS live-edge / 预热去挣，不靠把缓冲压薄。
         if (playSettings.forceVlc) {
-            // 手机追「点开就出画」：0.7 秒缓冲 ≈ 半秒内开播（WiFi/4G 带宽够，分片来得快）。
-            // 小米盒子4 追「播放中不卡」：它只有 2.4G WiFi + 2GB 内存，0.7 秒缓冲太薄，
-            // 分片边界容易空一次；换台省下的几百毫秒，不值得换来播放中顿一下。
-            // 所以按设备分开，一个包通用。
             return if (isTvUi()) VLC_BOX_CACHING_MS else VLC_FAST_CACHING_MS
         }
         return 8_000
@@ -3037,6 +3079,9 @@ class MainActivity : AppCompatActivity() {
             // 与 Exo 侧的「直播延迟」同量级：用户把这个值调大后，两条内核都要跟着变厚，
             // 否则同一频道换内核就换了一套缓冲表现，用户会觉得「一会儿稳一会儿卡」。
             networkCachingMs = vlcCachingMs(),
+            // HLS 起播落后几个分片：手机 1（点开就出画），盒子 2（2.4G 留点余量，
+            // 免得分片边界空一次，反而演出「顿一下」）。
+            hlsLiveEdge = if (isTvUi()) VLC_BOX_HLS_LIVE_EDGE else VLC_PHONE_HLS_LIVE_EDGE,
             // 全程 VLC 模式：soft 档从第一帧就走软解，hard 档保持视频硬解
             forceSoftAtStart = playSettings.vlcMode == PlaybackSettings.VLC_MODE_SOFT,
             // VLC 内核上报视频真实宽高，让去黑边在全程 VLC（软解/硬解）下也能按轨道比例判断
@@ -4253,6 +4298,26 @@ private const val SLOW_SWITCH_LOADING_MS = 1_200L
 private const val PREWARM_CONNECT_TIMEOUT_MS = 1_200
 
 /**
+ * 同一个 host 的预热最短间隔。
+ *
+ * 换台时会把「上下相邻两台」一起预热，而很多频道的线路指向同一个 CDN host。
+ * 20 秒内同一个 host 只握手一次，既不会漏预热，也不会连着换十来个台就堆出
+ * 一堆后台 socket。
+ */
+private const val PREWARM_DEDUP_MS = 20_000L
+
+/**
+ * HLS 起播落后几个分片（`--hls-live-edge`）。
+ *
+ * VLC 默认 3：播放器要从倒数第 3 个分片开始，必须先把前面两个也拉下来才能定位，
+ * 一个分片 2~6 秒 —— 这一项本身就是「点开频道要等一两秒」的主要来源。
+ * 手机网络好，取 1（只落后一个分片，起播最快）；
+ * 小米盒子4 走 2.4G，取 2 留一个分片的余量，免得分片边界空一次造成播放中顿一下。
+ */
+private const val VLC_PHONE_HLS_LIVE_EDGE = 1
+private const val VLC_BOX_HLS_LIVE_EDGE = 2
+
+/**
  * 全程 VLC 档「换台复用内核」的启动超时。
  *
  * 复用路径不重建 surface/vout/MediaPlayer，正常只要几百毫秒；给 8 秒是留给弱网源
@@ -4261,22 +4326,25 @@ private const val PREWARM_CONNECT_TIMEOUT_MS = 1_200
 private const val VLC_REUSE_START_TIMEOUT_MS = 8_000L
 
 /**
- * 全程 VLC 档的直播缓存厚度（毫秒）。VLC 的开播要等缓存攒够，所以这个值直接
- * 决定「点开频道多久出画」：8 秒缓存 ≈ 先等一两秒，0.6 秒 ≈ 半秒内开播。
+ * 全程 VLC 档的直播缓存厚度（毫秒）。
  *
- * 取 0.6 秒：起播只等这么厚，换来「点开就出画」；代价是弱网源更容易在播放中补缓冲
- * （用户已明确「线路质量差的可以除外」）。用户自己把「直播延迟」调大时以用户为准，
- * 那个值更稳、也更厚，不受这里影响。
+ * 这里的取舍用实测结论定，不再按「缓存越薄起播越快」的直觉猜：
+ * 1.113 用的是 8 秒缓存，用户明确说那一版「换台速度可以」—— 说明 libvlc 起播
+ * 并不严格等满这个厚度（它等的是「有可解码帧 + 时钟就绪」），缓存对它影响很小。
+ * 反过来 0.7 秒的薄缓冲在源站抖动时几乎必空一次，那才是用户说的「播放卡顿」。
+ *
+ * 取 2 秒：够盖住一次常见抖动（播放不再补缓冲），又不至于像 8 秒那样把直播延迟
+ * 拖得太长。用户自己在设置里调「直播延迟」时以用户为准。
  */
-private const val VLC_FAST_CACHING_MS = 700
+private const val VLC_FAST_CACHING_MS = 2_000
 
 /**
  * 电视盒子上用的直播缓存厚度（毫秒）。
  *
- * 小米盒子4 只有 2.4G WiFi、2GB 内存，0.7 秒的缓冲在分片边界容易空一次（画面顿一下）；
- * 这台机器上「播放中不卡」比「换台快 0.5 秒」重要得多，所以维持 1.2 秒。
+ * 小米盒子4 只有 2.4G WiFi + 2GB 内存，网络抖动比手机大得多，缓冲必须更厚。
+ * 2 秒的 TS 缓冲约 2MB，对 2GB 内存可以忽略；换来的是「播放中不顿」。
  */
-private const val VLC_BOX_CACHING_MS = 1_200
+private const val VLC_BOX_CACHING_MS = 2_000
 
 
 /**
