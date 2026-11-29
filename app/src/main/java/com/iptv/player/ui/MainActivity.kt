@@ -159,8 +159,16 @@ class MainActivity : AppCompatActivity() {
     private val overlayHideRunnable = Runnable { hideOverlay() }
     /** 顶部信息条当前是否处于「显示」状态 */
     private var overlayVisible = true
+    /** 节目单浮层当前是否已有「这一台」的内容：没内容时按键盘不去唤起一块空玻璃 */
+    private var epgPanelHasContent = false
     /** 节目单浮层只短暂显示，避免长时间盖住画面 */
-    private val hideEpgRunnable = Runnable { epgPanel.visibility = View.GONE }
+    private val hideEpgRunnable = Runnable {
+        epgPanel.animate().cancel()
+        epgPanel.animate().alpha(0f).setDuration(200L).withEndAction {
+            // 收起途中又被唤出时不能继续藏
+            if (epgPanel.alpha == 0f) epgPanel.visibility = View.GONE
+        }.start()
+    }
 
     // 视图
     private lateinit var pageList: View
@@ -658,6 +666,13 @@ class MainActivity : AppCompatActivity() {
         val topPad = resources.getDimensionPixelSize(R.dimen.page_padding_top) +
             if (tv) 0 else statusBarInsetTop
         val statusH = if (tv) resources.getDimensionPixelSize(R.dimen.tv_status_height) else 0
+        // 节目单浮层（正在播放 / 接下来）贴在画面左下角。TV 布局最底下压着一条
+        // 52dp 的底部状态栏 + 渐变遮罩，浮层若还按 20dp 贴底就整块被它盖住 ——
+        // 表现就是「TV 端 EPG 信息显示不出来」。这里把浮层抬到状态栏之上。
+        (epgPanel.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            lp.bottomMargin = dp(20) + statusH
+            epgPanel.layoutParams = lp
+        }
         pageList.setPadding(
             base + if (tv) resources.getDimensionPixelSize(R.dimen.tv_nav_width) else 0,
             topPad,
@@ -1728,16 +1743,25 @@ class MainActivity : AppCompatActivity() {
 
     /** 加载当前频道的节目单 */
     private fun loadEpg(channel: Channel) {
+        // 换台先把上一台的节目单收干净：内容没到之前绝不能露出一块空面板
+        // （以前只是 GONE，alpha 还停在淡出中途的 0，后面重新显示就成了「看不见」）
+        epgPanelHasContent = false
+        epgPanel.animate().cancel()
+        epgPanel.alpha = 1f
         epgPanel.visibility = View.GONE
         uiHandler.removeCallbacks(hideEpgRunnable)
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 epgManager.getNowNext(channel.name, channel.tvgId)
             }
-            if (currentChannel != channel || result == null) return@launch
-            val now = result.now
-            val next = result.next
-            if (now == null && next == null) return@launch
+            if (currentChannel != channel) return@launch
+            val now = result?.now
+            val next = result?.next
+            if (now == null && next == null) {
+                // 这一台确实拿不到节目单：底部状态栏不能停在上一台的节目名上
+                tvStatusProgram.text = cachedProgram(channel)
+                return@launch
+            }
 
             val fmt = java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).apply {
                 timeZone = TimeZone.getTimeZone("Asia/Shanghai")
@@ -1747,6 +1771,9 @@ class MainActivity : AppCompatActivity() {
                     .coerceIn(0f, 100f).toInt()
                 tvEpgTime.text = "正在播放 · ${fmt.format(java.util.Date(now.start))}–${fmt.format(java.util.Date(now.end))} · 已过 $pct%"
                 tvEpgNow.text = now.title
+                // TV 底部状态栏的节目信息：切台时只是拿缓存填的，缓存没命中就会一直停在分组名上，
+                // 这里拿到真实节目名再补一次（答「TV 端 EPG 显示不出来」的另一半）
+                tvStatusProgram.text = "${now.title} · ${fmt.format(java.util.Date(now.start))}"
             } else {
                 tvEpgTime.text = "节目单"
                 tvEpgNow.text = "当前无节目信息"
@@ -1754,9 +1781,28 @@ class MainActivity : AppCompatActivity() {
             tvEpgNext.text = next?.let {
                 "接下来 ${fmt.format(java.util.Date(it.start))} · ${it.title}"
             } ?: ""
-            epgPanel.visibility = View.VISIBLE
-            uiHandler.postDelayed(hideEpgRunnable, 8000L)
+            epgPanelHasContent = true
+            showEpgPanelBriefly()
         }
+    }
+
+    /**
+     * 显示节目单浮层并在几秒后自动收起。
+     *
+     * 起播拿到节目单、以及直播页按任意键（showOverlay 会转调这里）时出现 ——
+     * 相当于电视机的「换台信息条」，按一下就能看到正在播什么，不按键就不挡画面。
+     */
+    private fun showEpgPanelBriefly() {
+        if (!epgPanelHasContent) return
+        if (pagePlayer.visibility != View.VISIBLE) return
+        epgPanel.animate().cancel()
+        if (epgPanel.visibility != View.VISIBLE) {
+            epgPanel.visibility = View.VISIBLE
+            epgPanel.alpha = 0f
+        }
+        if (epgPanel.alpha < 1f) epgPanel.animate().alpha(1f).setDuration(160L).start()
+        uiHandler.removeCallbacks(hideEpgRunnable)
+        uiHandler.postDelayed(hideEpgRunnable, 8_000L)
     }
 
     private fun initPlayer() {
@@ -3053,6 +3099,8 @@ class MainActivity : AppCompatActivity() {
         // TV 底部状态栏（频道/节目/线路 + 遥控器提示）跟顶部条同进同退：
         // 直播时它同样压在画面上，用户看几秒就够了，按键/换台再唤出。
         showTvStatusBar()
+        // 节目单浮层一起唤出：按一下键就能看到「正在播什么 / 接下来」，不按键就不挡画面
+        showEpgPanelBriefly()
         if (autoHideMs > 0L) uiHandler.postDelayed(overlayHideRunnable, autoHideMs)
     }
 
@@ -3172,7 +3220,10 @@ class MainActivity : AppCompatActivity() {
         pageMine.visibility = View.GONE
         updateMiniPlayButton()
         applyLayoutMode()   // 恢复底部/侧边导航
+        epgPanel.animate().cancel()
+        epgPanel.alpha = 1f
         epgPanel.visibility = View.GONE
+        epgPanelHasContent = false
         uiHandler.removeCallbacks(hideEpgRunnable)
         // 手机退出播放恢复竖屏；TV/盒子保持横屏并恢复系统栏
         if (isPhone()) {
