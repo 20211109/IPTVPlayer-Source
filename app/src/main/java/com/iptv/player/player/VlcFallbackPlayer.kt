@@ -52,14 +52,6 @@ class VlcFallbackPlayer(
      */
     private val networkCachingMs: Int = NETWORK_CACHING_MS,
     /**
-     * HLS 源的「落后几个分片起播」（`--hls-live-edge`）。
-     *
-     * VLC 默认 3：起播时得先把前面 2 个分片也下下来，一个分片 2~6 秒，等于白等一两秒。
-     * 手机网络好给 1（起播最快）；盒子是 2.4G + 2GB，留 2 个分片做余量，避免分片边界空一次。
-     * 对 TS/UDP 直连源不生效。
-     */
-    private val hlsLiveEdge: Int = 1,
-    /**
      * 起播即强制视频软解（全程 VLC 软解模式）。
      * false（默认，=1.96 行为）：视频优先硬解，卡死后自动降级软解；
      * true：从第一帧起就 `:avcodec-hw=none`，绕开硬解花屏的机顶盒。
@@ -880,23 +872,18 @@ class VlcFallbackPlayer(
         media.setHWDecoderEnabled(!forceSoftVideo, false)
         media.addOption(":network-caching=$networkCachingMs")
         media.addOption(":live-caching=$networkCachingMs")
-        // HLS 源起播的两个大头（手机/盒子通用的 IPTV 源里 m3u8 占多数）：
+        // 【不要在这里加 demux / hls-* 之类的模块选项】
         //
-        // ① live-edge：默认 3，意思是「从倒数第 3 个分片开始播」。播放器必须先把前面
-        //    两个分片也拉下来才能定位到起点 —— 一个分片 2~6 秒，这一项本身就值一两秒。
-        //    设成 1 只落后一个分片，起播立刻少等一两个分片的时间。
-        // ② segment-threads：分片并发下载。默认单线程，抖一下就串行等两次 RTT。
+        // 1.119 试过两句「起播加速」，结果是把所有频道打成了「线路 1 一路切到 10」：
+        //   · `:demux=hls` —— 一旦这个名字在某个 libvlc 构建里对不上，
+        //     该 URL 会直接判为「没有可用的解复用模块」，起播当场失败；
+        //   · 失败会被当成线路故障，触发自动换线，于是一条接一条切到末尾。
+        // 失败是 per-media 的，而换线是全局的，所以表现成「每个频道都要切十次」。
         //
-        // 对 TS/UDP 直连源这些选项不会生效（VLC 只是忽略），所以统一加上没有副作用；
-        // live-edge 由界面按设备传入（盒子网络差，留 2 个分片做余量）。
-        media.addOption(":hls-live-edge=$hlsLiveEdge")
-        media.addOption(":hls-segment-threads=4")
-        // 后缀能明确判断是 HLS 的，直接指定 demux，省掉 libvlc 逐个模块试探的探测期。
-        // 只对 .m3u8 下手：伪装成 .ts 的源不少，对 .ts 强行指定 demux=ts 反而可能起不来。
+        // 教训：换台/起播链路上不要用「指定模块名」这种强绑定参数 —— 名字对不上
+        // 不是降级，是直接失败。要调只用与具体模块无关的通用参数。
         val plainPath = url.substringBefore('?').substringBefore('#').lowercase()
-        val hlsUrl = plainPath.contains(".m3u8")
-        if (hlsUrl) media.addOption(":demux=hls")
-        lastStreamWasHls = hlsUrl
+        lastStreamWasHls = plainPath.contains(".m3u8")
         // 直播流（TS/UDP/组播）的时钟抖动是「播几秒卡一下」的常见来源：
         // 默认的时钟同步会在时间戳跳变时反复重排，关掉抖动补偿反而更稳。
         media.addOption(":clock-jitter=0")
