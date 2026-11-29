@@ -240,14 +240,17 @@ class MainActivity : AppCompatActivity() {
      * 连按换台的闸门：上一次切换还没落定（没出画也没报错）时，新按键只记成「下一台」，
      * 等这一次落定后再执行一次。
      *
-     * 为什么必须挡：小米盒子4 这类 2GB 机器上，连按会让「新建 SurfaceView + MediaPlayer」
-     * 或「setMedia 停旧流」在几毫秒内叠好几层，主线程卡住 → ANR → 系统直接杀掉进程，
-     * 用户看到的就是「卡住然后闪退」。挡一层之后，连按五下只真正切最后一下。
+     * 只用来挡**重建内核**这条路（新建 SurfaceView + MediaPlayer）：小米盒子4 这类 2GB
+     * 机器上，几毫秒内叠好几层会在主线程卡死 → ANR → 系统杀掉进程，用户看到的就是
+     * 「卡住然后闪退」。
+     *
+     * 复用内核那条路（只换 media、setMedia 已下沉到 vout 线程）不关这道闸：它已经在
+     * 串行线程上排好队，关闸只会让用户觉得「按下去半天没反应」（手机上尤其明显）。
      */
     private var pendingChannel: Channel? = null
-    /** 是否有一轮 VLC 切换正在进行（从下发到出画/失败） */
+    /** 是否有一轮「重建内核」的切换正在进行（从下发到出画/失败） */
     private var vlcSwitchInFlight = false
-    /** 闸门兜底：一轮切换迟迟不出画也不报错时强制放行，否则换台会被永久卡住 */
+    /** 闸门兜底：重建迟迟不出画也不报错时强制放行，否则换台会被永久卡住 */
     private val vlcSwitchWatchdog = Runnable { finishVlcSwitch() }
 
     /**
@@ -1622,7 +1625,7 @@ class MainActivity : AppCompatActivity() {
     private fun switchLiveChannel(delta: Int) {
         if (filteredChannels.isEmpty()) return
         val now = System.currentTimeMillis()
-        if (now - lastLiveSwitchMs < 350L) return  // 防抖：长按/连续滑动不至于瞬间跳过多个台
+        if (now - lastLiveSwitchMs < 220L) return  // 防抖：长按/连续滑动不至于瞬间跳过多个台
         val base = currentChannel ?: focusedChannel
         val cur = filteredChannels.indexOfFirst { it === base }
             .let { if (it < 0) 0 else it }
@@ -1667,6 +1670,11 @@ class MainActivity : AppCompatActivity() {
         // 提前改掉的话，攒下的那一台会被当成「已经在播」而丢掉。
         if (playSettings.forceVlc && vlcSwitchInFlight) {
             pendingChannel = channel
+            // 界面必须立刻跟上：闸门关着时画面要等上一轮落定才动，如果标题、底部信息条
+            // 也一动不动，用户看到的就是「按了没反应」。手机上连点尤其明显 ——
+            // 那正是「换台不流畅」的体感来源，而不是真的慢。
+            applyChannelLabels(channel)
+            setStatus("正在连接…", R.color.yellow)
             return
         }
         currentChannel = channel
@@ -1713,6 +1721,22 @@ class MainActivity : AppCompatActivity() {
         }
 
         // 界面文案放在起播之后：晚两三毫秒更新用户看不出来，起播早两三毫秒是实打实的
+        applyChannelLabels(channel)
+
+        // 起播看门狗已下沉到 PlayerManager：每次内部切源都会重新布防，
+        // 避免「换到一条死线路后没人兜底、永久黑屏」的问题。
+
+        // 加载节目单（后台，失败静默）
+        loadEpg(channel)
+    }
+
+    /**
+     * 把「正在播 / 正在切」的频道同步到界面文案：标题、底部信息条、迷你播放键、换线按钮。
+     *
+     * 抽出来是为了让「被连按闸门挡下的那一次」也能立刻更新界面 —— 用户按下就该看到反馈，
+     * 哪怕真正出画还要等上一轮落定。
+     */
+    private fun applyChannelLabels(channel: Channel) {
         tvPlayerTitle.text = channel.name
         // 底部状态栏在播放页也可见，左侧信息要换成「正在播的频道」，
         // 否则会一直停在列表里最后一次聚焦的那个频道上。
@@ -1723,12 +1747,6 @@ class MainActivity : AppCompatActivity() {
         // 只有手机布局、多条线路时才显示「换线」按钮；TV 已改用右键换源
         btnSwitchLine.visibility =
             if (!isTvUi() && channel.sources.size > 1) View.VISIBLE else View.GONE
-
-        // 起播看门狗已下沉到 PlayerManager：每次内部切源都会重新布防，
-        // 避免「换到一条死线路后没人兜底、永久黑屏」的问题。
-
-        // 加载节目单（后台，失败静默）
-        loadEpg(channel)
     }
 
     /**
@@ -2688,6 +2706,13 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        // 上一轮（连按时被这一轮顶掉的那次）排下的「启动超时」在这里作废。
+        // 它到点会走 giveUp → releaseVlcFallback()，把这一轮正在播的内核一起拆掉 ——
+        // 表现就是「刚换到的台播了七八秒突然被收掉」。重建路径由 releaseVlcFallback
+        // 顺手清掉，只有复用路径（不释放实例）需要显式撤销。
+        fallbackTimeoutRunnable?.let { uiHandler.removeCallbacks(it) }
+        fallbackTimeoutRunnable = null
+
         var handled = false
 
         fun giveUp(reason: String) {
@@ -2767,6 +2792,16 @@ class MainActivity : AppCompatActivity() {
         val timeout = Runnable { giveUp("启动超时") }
         fallbackTimeoutRunnable = timeout
         uiHandler.postDelayed(timeout, VLC_REUSE_START_TIMEOUT_MS)
+
+        // 闸门到这里就开：换台里真正会卡主线程的那一段（停旧流 / 建新管线）已经不在这条
+        // 线程上了 —— setMedia 已经排进 VLC 的 vout 线程，后面即使再按一下，也只是把
+        // 新的 url 排在同一根串行线程后面，主线程照样不阻塞。
+        //
+        // 之前一直关到「首帧出画」（手机上 0.5~1 秒）才开，结果连按时后面的按键全被压成
+        // 「下一台」，用户按下去半天没反应 —— 这就是「手机换台不流畅」的来源。
+        // 真正需要关到首帧的是重建内核那条路径（startVlcFallbackNow），那才是在主线程上
+        // 建 SurfaceView / MediaPlayer 的活。
+        finishVlcSwitch()
     }
 
     private fun startVlcFallbackNow(source: Source, codecLabel: String, frame: Bitmap?) {
@@ -4083,10 +4118,13 @@ private const val VLC_FIRST_FRAME_TIMEOUT_MS = 6_000L
 /**
  * 连按换台的闸门兜底时长。
  *
- * 一轮切换从下发到出画正常几百毫秒，最坏也要考虑「弱网半天不响应」。闸门最多占住
- * 这么久，之后一律放行 —— 宁可两次切换叠在一起，也不能让换台永久卡在「按了没反应」。
+ * 复用内核那条路径（[switchVlcInPlace]）在把 setMedia 交出去时就开闸，用不到这个值；
+ * 它只兜「重建内核」这条路（[startVlcFallbackNow]）：滚一下从下发到出画正常 1~2 秒，
+ * 闸门关到首帧是为了避免在主线程上叠第二次「建 SurfaceView / MediaPlayer」—— 那正是
+ * 盒子上连按闪退的原因。所以这里给到 6 秒（与首帧兜底同量级）：宁可久一点，也不要在
+ * 重建还没落定时放行。
  */
-private const val VLC_SWITCH_SETTLE_TIMEOUT_MS = 4_000L
+private const val VLC_SWITCH_SETTLE_TIMEOUT_MS = 6_000L
 
 /**
  * 起播预热的 TCP 连接超时。
