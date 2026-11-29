@@ -2064,26 +2064,26 @@ class MainActivity : AppCompatActivity() {
             }
 
             if (playSettings.forceVlc) {
-                // 全程 VLC 档（软解/硬解）：去黑边只能走「改渲染缓冲 + 系统合成器拉伸」。
+                // 全程 VLC 档（软解/硬解）：目标是「左右拉满、上下不动」且**无感**。
                 //
-                // 为什么不走 setAutoFill / setVideoScale：本项目 1.61 在真机上实测过 ——
-                // SURFACE_FILL / SURFACE_FIT_SCREEN 下发后画面依旧是 best-fit 居中留边，
-                // 异常还被库内部吞掉（连日志都没有）。这台机器的 VLC 视频输出压根不认
-                // 缩放指令。v1.102 改走 ScaleType 后黑边「一点没动」正是这个原因，
-                // 那条路是走不通的，不要再回去。
+                // 实现方式换过两次，把结论写清楚，别再走回头路：
+                //  1) setVideoScale(SURFACE_FILL / FIT_SCREEN)：1.61 真机实测完全无效，
+                //     下发后画面仍是 best-fit 居中留边（异常还被库内部吞掉）。死路。
+                //  2) setStretchAspect（改渲染缓冲，靠系统合成器把缓冲拉满）：能真铺满，
+                //     但改缓冲尺寸会让 libvlc 重建整条 vout（2–5 秒）——「闪一下、黑几秒、
+                //     再铺满」全是它带来的。而且重建前后画面锚点会跳，右下角内容还会看不全。
+                //  3) setDisplayAspect（强制显示比例 DAR）：只改 vout 的一个显示参数，
+                //     vout 重排一次画面矩形，**不重建、不黑屏**。DAR 强制成窗口比例后，
+                //     best-fit 进窗口就是整块窗口：横向拉伸、纵向一个像素不动、内容不裁。
                 //
-                // 唯一有效的是 setStretchAspect：把渲染缓冲做成视频比例（高度跟宿主一致、
-                // 宽度按比例缩），视图仍然满屏，由系统合成器把这块缓冲拉到整层 —— 黑边消失。
-                // 代价是比例不完全一致时会轻微横向拉伸；这是 SurfaceView 上唯一能真正生效
-                // 的手段，「提示已铺满、画面没动」比轻微变形糟得多。
-                //
-                // 注意：改缓冲尺寸必然触发一次 vout 重建（2–5 秒）。所以界面侧必须用静止图
-                // 把重建期整段盖住（onRestarting 重新计时 → onFirstFrame 才揭）。
+                // 结论：这一档只下发 DAR，绝不碰渲染缓冲（缓冲必须保持「无」）。
                 fb.setFitAspect(0f)
-                // CROP 与 STRETCH 在这一档统一落到「拉伸铺满」：裁切要求视图超出父容器，
-                // 而 SurfaceView 撑出屏幕会被系统压回可见区（1.58 的坑），只有 TextureView 能做到。
-                val vlcFill = autoActive && cropMode != CropMode.NONE
-                fb.setStretchAspect(if (vlcFill) videoAspect else 0f)
+                fb.setStretchAspect(0f)
+                val vlcFill = autoActive && cropMode != CropMode.NONE && isLandscapeHost()
+                val hostAspect = if (videoHost.width > 0 && videoHost.height > 0) {
+                    videoHost.width.toFloat() / videoHost.height
+                } else 0f
+                fb.setDisplayAspect(if (vlcFill) hostAspect else 0f)
                 fb.applyLayout(playSettings.zoomMode, if (autoActive) 100 else playSettings.zoomScalePct)
             } else {
                 // 自动档（1.96 行为）：原样，一行不改。
@@ -2185,7 +2185,9 @@ class MainActivity : AppCompatActivity() {
         cropMode = want
         if (want != CropMode.NONE) autoCropDone = true
         applyVideoLayout()
-        if (want != CropMode.NONE && !silent) {
+        // 全程 VLC 档不弹这个提示：这一档是「左右拉满」自动生效，每次切台都弹一句
+        // 「已铺满」纯属噪音，而且现在的实现并不是裁切，文案也对不上。
+        if (want != CropMode.NONE && !silent && !playSettings.forceVlc) {
             toast(
                 when (want) {
                     CropMode.STRETCH -> "画面比例 ${fmtAspect(videoAspect)}，已拉伸铺满"
@@ -2370,18 +2372,10 @@ class MainActivity : AppCompatActivity() {
         // 全程 VLC 档：采样已用像素确认黑边，不再让 videoNarrowerThanHost() 用
         // 常拿不到的轨道尺寸二次否决（否则就是「提示已铺满、画面没动」）。
         applyVideoLayout(fromBlackBarSample = true)
-        // 一个比例都没有时，「铺满」其实下发不出去（setStretchAspect(0) 等于不改缓冲），
-        // 那就不会触发重建、也不会有下一轮 onFirstFrame —— 这种必须自己揭，
-        // 否则要一直等到兜底超时（看起来就是卡住）。
-        val noAspect = lastVideoW <= 0 && lastVideoH <= 0 && sampledVideoAspect <= 0f
-        if (want == CropMode.NONE || noAspect) {
-            // 撤掉铺满、或铺满根本没法下发：画幅到此为止，可以揭了
-            revealIfAwaitingCrop()
-        }
-        // want != NONE：这一档会走 setStretchAspect 改渲染缓冲 → 触发一次 vout 重建。
-        // 揭图交给重建完成后的 onFirstFrame（那时 autoCropDone 已置位，不会再被压住），
-        // 用户看不到「先黑边、再跳成铺满」。
-        //
+        // 画幅到此定稿。全程 VLC 档下发的是「强制显示比例」——即时生效、不重建管线，
+        // 只要给 vout 一两帧重排画面矩形的时间就能揭，用户看不到任何跳变；
+        // 不再需要等「重建完成后的那次出画」，也就没有中间那段黑屏/闪动。
+        revealIfAwaitingCrop(if (playSettings.forceVlc) VLC_DAR_SETTLE_MS else 0L)
         // 刻意不弹「检测到黑边，已拉伸铺满」：横屏几乎每个频道都需要铺满，
         // 每次切台弹一遍等于噪音，功能本身不需要用户确认。
     }
@@ -2592,10 +2586,10 @@ class MainActivity : AppCompatActivity() {
                         if (playSettings.forceVlc) {
                             // 全程 VLC 档：拿到真实尺寸了，按确定性比例判一次画幅。
                             //
-                            // 判出需要铺满时会走 setStretchAspect（改渲染缓冲）→ 触发一次
-                            // vout 重建。此时静止图还盖着（onPrepared 不揭图），重建完成后由
-                            // onFirstFrame 才揭开 —— 用户看不到黑屏，也看不到黑边跳动。
-                            // 这是「尺寸只能出画后才知道」这一档唯一能真正去掉黑边的路径。
+                            // 这一档的实现是「强制显示比例 DAR = 窗口比例」：只横向拉满、
+                            // 纵向一个像素不动，vout 只重排一次画面矩形，**不重建、不黑屏**。
+                            // 所以这里原地改一下画幅就行，静止图继续盖着，等采样确认后
+                            // 由 revealIfAwaitingCrop 在 vout 重排完成时揭开。
                             applyAspectCrop(silent = true, force = true)
                         } else {
                             // 自动档（1.96 行为）：原样，只刷新去黑边决策
@@ -2888,11 +2882,17 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
-    /** 画幅已定稿：若之前为了等采样把揭图压住了，现在立刻揭。 */
-    private fun revealIfAwaitingCrop() {
+    /** 画幅已定稿：若之前为了等采样把揭图压住了，现在立刻揭（可延迟几帧，等 vout 重排）。 */
+    private fun revealIfAwaitingCrop(delayMs: Long = 0L) {
         if (!awaitingCropReveal) return
         awaitingCropReveal = false
         cancelFirstFrameFallback()
+        if (delayMs > 0L) {
+            // 延迟揭也走「首帧兜底」那个任务槽：切台时 clearSwitchFrame 会一并撤掉，
+            // 不会出现「上一台的揭图任务把新一台的静止图淡掉」。
+            scheduleFirstFrameFallback(delayMs)
+            return
+        }
         hideSwitchFrame(0L)
     }
 
@@ -3698,11 +3698,19 @@ private const val VLC_FIRST_FRAME_TIMEOUT_MS = 6_000L
 /**
  * 全程 VLC 档：从「出画但画幅未定」到「画幅定稿」的兜底上限。
  *
- * 比 [VLC_FIRST_FRAME_TIMEOUT_MS] 长，是因为这段除了等首帧，后面还叠着
- * 「黑边采样（含一次重试）→ 改渲染缓冲 → vout 重建 2–5 秒」。整个链路 5–7 秒是常态，
- * 用 6 秒会在重建中途揭图，用户就正好看到那一跳 —— 那正是本次要消除的现象。
+ * 这段只包含「黑边采样（含一两次重试）」——画幅是**强制显示比例**下发的，
+ * 即时生效、不重建管线，所以不再需要为 vout 重建预留那 5 秒。
+ * 兜底只是为了「采样实在拿不到结论时别一直盖着」，不是常规路径。
  */
-private const val VLC_CROP_REVEAL_TIMEOUT_MS = 9_000L
+private const val VLC_CROP_REVEAL_TIMEOUT_MS = 4_500L
+
+/**
+ * 全程 VLC 档：下发强制显示比例后，等 vout 重排画面矩形的时长。
+ *
+ * DAR 是即时生效的，但 vout 重新布局画面矩形要一两帧。揭图前等这一小段，
+ * 揭开的那一帧就已经是铺满的最终画面 —— 用户看不到「先黑边、再跳成铺满」。
+ */
+private const val VLC_DAR_SETTLE_MS = 180L
 
 /**
  * 抓「切换前最后一帧」的超时。

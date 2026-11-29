@@ -116,6 +116,19 @@ class VlcFallbackPlayer(
     private var bufferH = 0
 
     /**
+     * 强制显示宽高比（0 = 不强制，按视频原始比例居中）。
+     *
+     * 这是「左右拉满、上下不动」的正确实现：把 DAR 强制成**窗口**的宽高比，
+     * 于是 best-fit 进窗口的结果就是整块窗口 —— 源画面只被横向拉伸，纵向一个像素都不动。
+     *
+     * 为什么不能用 [bufferAspect] 干这件事：改渲染缓冲尺寸会让 libvlc 认为窗口变了，
+     * 必须重建整条 vout（2–5 秒），也就是用户看到的「闪一下、黑几秒、再铺满」。
+     * 而 DAR 只是 vout 的一个显示参数，改它 vout 只重排一次画面矩形，**不重建、不黑屏**，
+     * 所以可以做到「揭图那一刻就已经是铺满的画面」。
+     */
+    private var displayAspect = 0f
+
+    /**
      * 「视频层直接按视频比例定尺寸」（0 = 不启用，视图铺满宿主）。
      *
      * 只有竖屏看横屏内容会用到它：此时窗口宽高比（约 0.46）和视频比例（1.78）差得最远。
@@ -201,6 +214,76 @@ class VlcFallbackPlayer(
         // 于是缓冲比例永远更新不了、黑边永远在（用户看到的就是「提示已铺满、画面没动」）。
         computeBuffer()
         if (!released && player != null) scheduleRestart()
+    }
+
+    /**
+     * 强制显示宽高比（0 = 恢复视频原始比例）。
+     *
+     * 传「窗口宽高比」进来就是用户要的**「左右拉满、上下不动」**：
+     * DAR 被强制成窗口形状，best-fit 进窗口正好铺满整块窗口 ——
+     * 纵向不缩放、不裁切，只把每一行像素横向拉宽，画面内容一个都不少。
+     *
+     * 与 [setStretchAspect] 的分工（这点很关键，别再混）：
+     *  - 这个只改 vout 的显示参数：即时生效、不重建、不黑屏；
+     *  - 那个改渲染缓冲尺寸：libvlc 必须重建整条 vout（2–5 秒）= 用户看到的「闪一下 + 几秒黑」。
+     * 全程 VLC 档要「无感铺满」只能用前者。
+     */
+    fun setDisplayAspect(aspect: Float) {
+        val a = if (aspect > 0.2f && aspect < 6f) aspect else 0f
+        if (abs(a - displayAspect) < 0.004f) return
+        displayAspect = a
+        // 缓冲必须是「无」状态：两者同时生效会把画面拉两次
+        if (bufferAspect != 0f || bufferW != 0 || bufferH != 0) {
+            bufferAspect = 0f
+            bufferW = 0
+            bufferH = 0
+        }
+        applyDisplayAspect()
+    }
+
+    /**
+     * 是否已经给当前这个 vout 下发过「强制显示比例」。
+     *
+     * 只有一个用处：**没下发过就绝不去下发给 null**。恢复原始比例要调
+     * `setAspectRatio(null)`，那一步依赖 JNI 对 null 的处理；绝大多数会话
+     * （自动档、竖屏、本来就没黑边的频道）压根没强制过比例，也就一次都不该走到那条路上，
+     * 把这层风险压到最小。新实例 / 重建管线时随之归零。
+     */
+    private var displayAspectApplied = false
+
+    /** 把 [displayAspect] 真正下发给 vout（幂等，可在 vout 刚建立时重复调用） */
+    private fun applyDisplayAspect() {
+        val mp = player ?: return
+        val value = ratioString(displayAspect)
+        // 没强制过、也不需要恢复：什么都不用做（避免无谓的 vout 重排）
+        if (value == null && !displayAspectApplied) return
+        displayAspectApplied = value != null
+        // 不在主线程同步调用：vout 正在重建时这一步会阻塞，一旦卡住就是「画面还在动、按键没反应」
+        submitVout { runCatching { mp.setAspectRatio(value) } }
+    }
+
+    /**
+     * 浮点比例折成 libvlc 认的 "num:den"（整数，取最简）。
+     * 返回 null 表示恢复原始比例。
+     */
+    private fun ratioString(a: Float): String? {
+        if (a <= 0f) return null
+        var bestNum = 0
+        var bestDen = 1
+        var bestErr = Float.MAX_VALUE
+        for (den in 1..64) {
+            val num = Math.round(a * den)
+            if (num <= 0) continue
+            val err = abs(a - num.toFloat() / den)
+            if (err < bestErr - 1e-6f) {
+                bestErr = err
+                bestNum = num
+                bestDen = den
+            }
+            if (err < 5e-4f) break
+        }
+        if (bestNum <= 0) return null
+        return "$bestNum:$bestDen"
     }
 
     private var currentUrl: String? = null
@@ -539,6 +622,9 @@ class VlcFallbackPlayer(
             // 这里提前发一次，绝大多数机型第一帧就已经是最终画幅；
             // Playing 之后那两次重试仍然保留，用来兜「attach 时 vout 还没就绪」的机器。
             applyScaleTypeAsync()
+            // 强制显示比例（左右拉满）同理：必须在首帧之前下去。
+            // 晚一步就是「先按原比例出一帧带黑边的画面，再横向拉开」——用户看到的就是那一下闪动。
+            applyDisplayAspect()
 
             mp.setEventListener(object : MediaPlayer.EventListener {
                 // 注意：3.6.x 这里声明的是 MediaPlayer.Event；3.7.x 改成了 AbstractVLCEvent，
@@ -551,6 +637,9 @@ class VlcFallbackPlayer(
                         MediaPlayer.Event.Playing -> mainHandler.post {
                             if (!released && g == generation) {
                                 applyScaleTypeAsync()
+                                // 强制显示比例必须在 vout 存在之后下发才生效；
+                                // 每次新会话（起播 / 重建）都要重灌一遍，否则重建后回到原始比例。
+                                applyDisplayAspect()
                                 layoutSurface()
                                 // 出画面之后再开始盯「卡死」：起播阶段的缓冲不算
                                 startStallWatch()
@@ -562,11 +651,19 @@ class VlcFallbackPlayer(
                                 maybeReportFirstFrame(g)
                                 // vout 刚 attach 时 setVideoScale 有可能被拒（异常还被吞掉），
                                 // 补两次：裁切/拉伸在不同机型上生效时机不一样，重试比「猜」便宜。
+                                // 显示比例同理：vout 刚 attach 时下发可能被拒，补两次。
+                                // 这一步是即时生效的（不重建），多补几次没有副作用。
                                 mainHandler.postDelayed({
-                                    if (!released && g == generation) applyScaleTypeAsync()
+                                    if (!released && g == generation) {
+                                        applyScaleTypeAsync()
+                                        applyDisplayAspect()
+                                    }
                                 }, 400L)
                                 mainHandler.postDelayed({
-                                    if (!released && g == generation) applyScaleTypeAsync()
+                                    if (!released && g == generation) {
+                                        applyScaleTypeAsync()
+                                        applyDisplayAspect()
+                                    }
                                 }, 1200L)
                             }
                         }
@@ -587,6 +684,9 @@ class VlcFallbackPlayer(
                                 mainHandler.post {
                                     if (released || g != generation) return@post
                                     voutSeen = true
+                                    // vout 一建立就补一次显示比例：此时下发最容易生效，
+                                    // 首帧画上去就已经是铺满的几何，界面揭图时看不到任何跳变。
+                                    applyDisplayAspect()
                                     maybeReportFirstFrame(g)
                                 }
                             }
@@ -875,6 +975,8 @@ class VlcFallbackPlayer(
         surfaceView = null
         voutWidth = 0
         voutHeight = 0
+        // 新 vout 还没拿到任何比例，这条记录随之作废（displayAspect 本身要留着，重建后重灌）
+        displayAspectApplied = false
         if (sv != null) {
             try {
                 sv.visibility = View.GONE
