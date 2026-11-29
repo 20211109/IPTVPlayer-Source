@@ -46,6 +46,8 @@ class PlaybackSettings(context: Context) {
         const val KEY_DECODER_PRIORITY = "decoder_priority"    // auto / hardware / software
         const val KEY_RENDER_MODE = "render_mode"              // surface / texture
         const val KEY_AUDIO_ENABLED = "audio_enabled"          // 关掉即「仅视频」
+        // 视频强制软解：部分机顶盒硬解 MPEG-2/H.264 会局部花屏，开启后两个内核都走软解
+        const val KEY_FORCE_SOFT_VIDEO = "force_soft_video"
 
         // 默认值
         const val DEF_STALL_WINDOW = 12
@@ -74,6 +76,8 @@ class PlaybackSettings(context: Context) {
         const val DEF_ZOOM_SCALE = 100
         const val DEF_DECODER_PRIORITY = "auto"
         const val DEF_RENDER_MODE = "surface"
+        /** 视频强制软解默认关闭：保持 1.96 行为，只在该机顶盒硬解花屏时由用户手动打开 */
+        const val DEF_FORCE_SOFT_VIDEO = false
         /** 定时刷新默认关闭：新功能不擅自定时走网络流量 */
         const val DEF_SOURCE_REFRESH_MIN = 0
     }
@@ -194,6 +198,19 @@ class PlaybackSettings(context: Context) {
         get() = sp.getString(KEY_RENDER_MODE, DEF_RENDER_MODE) ?: DEF_RENDER_MODE
         set(v) = sp.edit().putString(KEY_RENDER_MODE, v).apply()
 
+    /**
+     * 视频强制软解（针对硬解花屏的机顶盒）。
+     * 默认关闭，行为与 1.96 完全一致。开启后：
+     *  - Exo 主内核：MediaCodecSelector 把软件解码器排到最前；
+     *  - VLC 兜底内核：起播即 `:avcodec-hw=none`，视频走 FFmpeg 软解。
+     * 代价：弱 CPU 播高码率/4K 时可能掉帧，所以只给有需要的设备开。
+     * 注意：这是「优先/尽量软解」，不是「禁止硬解」——软解码器不存在时仍会回退硬解，
+     * 避免个别格式没有软解码器时直接黑屏。
+     */
+    var forceSoftVideo: Boolean
+        get() = sp.getBoolean(KEY_FORCE_SOFT_VIDEO, DEF_FORCE_SOFT_VIDEO)
+        set(v) = sp.edit().putBoolean(KEY_FORCE_SOFT_VIDEO, v).apply()
+
     /** 是否输出声音；关闭即「仅视频」（音频解码器缺失时最稳） */
     var audioEnabled: Boolean
         get() = sp.getBoolean(KEY_AUDIO_ENABLED, true)
@@ -234,6 +251,7 @@ class PlaybackSettings(context: Context) {
             .putInt(KEY_ZOOM_SCALE, DEF_ZOOM_SCALE)
             .putString(KEY_DECODER_PRIORITY, DEF_DECODER_PRIORITY)
             .putString(KEY_RENDER_MODE, DEF_RENDER_MODE)
+            .putBoolean(KEY_FORCE_SOFT_VIDEO, DEF_FORCE_SOFT_VIDEO)
             .putBoolean(KEY_AUDIO_ENABLED, true)
             .putInt(KEY_SOURCE_REFRESH_MIN, DEF_SOURCE_REFRESH_MIN)
             .apply()

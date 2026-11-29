@@ -56,7 +56,13 @@ class PlayerManager(
     private val liveDelayMs: Int = 0,
     private val switchCooldownMs: Long = 8000L,
     /** 解码器优先策略：auto 自动 / hardware 硬解优先 / software 软解优先 */
-    private val decoderPriority: String = "auto"
+    private val decoderPriority: String = "auto",
+    /**
+     * 全程 VLC 全软解模式（设置页开关）。
+     * 打开后每次切源都通过 [onForceVlc] 让界面用 VLC 内核接管，视频 + 音频全部软解，
+     * 绕开机顶盒硬解花屏。默认 false，行为与 1.96 完全一致。
+     */
+    private val forceVlcFullSoft: Boolean = false
 ) {
 
     companion object {
@@ -233,6 +239,13 @@ class PlayerManager(
      * 若界面没有接管（未注册回调），playerManager 会自动退化为无声播放。
      */
     var onAudioFallback: ((Source, String) -> Unit)? = null
+
+    /**
+     * 全程 VLC 全软解模式：每次切源（起播/手动换源/自动换线/兜底失败换线）都回调，
+     * 界面据此用 VLC 内核接管该线路（视频 + 音频全软解）。
+     * 用 post 异步回调，避免在 switchTo() 内部同步改内核状态。
+     */
+    var onForceVlc: ((Source) -> Unit)? = null
 
     /** 网络恢复监听：WiFi 断开重连、切网后立刻接上直播，不用等看门狗超时 */
     private var connectivityManager: android.net.ConnectivityManager? = null
@@ -1091,6 +1104,12 @@ class PlayerManager(
 
         channel.selectedIndex = index
         onSourceChanged?.invoke(source, index, channel.sources.size)
+
+        // 全程 VLC 全软解模式：每条线路（含首次起播、手动换源、自动换线、兜底失败换线）
+        // 都经这里，用 post 让 switchTo 先跑完再让界面切内核，避免在起播中途同步挂起 Exo。
+        if (forceVlcFullSoft) {
+            mainHandler.post { onForceVlc?.invoke(source) }
+        }
     }
 
     /**

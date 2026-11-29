@@ -49,7 +49,14 @@ class VlcFallbackPlayer(
      * VLC 侧直播缓存（毫秒）：与 Exo 侧的「直播延迟」保持同一个量级，
      * 否则同一个频道换内核后缓冲厚度会变，用户会觉得「有时候稳有时候卡」。
      */
-    private val networkCachingMs: Int = NETWORK_CACHING_MS
+    private val networkCachingMs: Int = NETWORK_CACHING_MS,
+    /**
+     * 起播即强制视频软解（全程 VLC 软解模式）。
+     * false（默认，=1.96 行为）：视频优先硬解，卡死后自动降级软解；
+     * true：从第一帧起就 `:avcodec-hw=none`，绕开硬解花屏的机顶盒。
+     * play() 重置 forceSoftVideo 时会以本值为准，而不是一律清成 false。
+     */
+    private val forceSoftAtStart: Boolean = false
 ) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -229,7 +236,8 @@ class VlcFallbackPlayer(
         lastRestartAt = 0L
         // 新频道 = 新的卡死计数，别把上一条流的账算到这条头上
         hardRestarts = 0
-        forceSoftVideo = false
+        // 全软解模式下起播就走软解；否则按默认（硬解优先，卡死再降级）
+        forceSoftVideo = forceSoftAtStart
         softRecoverTried = false
         beginSession(url)
         return true

@@ -242,6 +242,25 @@
             android:textSize="11sp"
             android:textColor="@color/text_secondary" />
 
+        <!-- 全程 VLC 全软解：机顶盒硬解局部花屏时打开 -->
+        <CheckBox
+            android:id="@+id/cbForceSoftVideo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:buttonTint="@color/brand_cyan"
+            android:text="全程 VLC 软解（硬解花屏时打开）"
+            android:textColor="@color/text_primary"
+            android:textSize="13sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="开启后所有频道都用 VLC 内核播放，视频和音频全部软件解码，可绕开部分机顶盒的硬解花屏、播几秒定格。代价：点开频道要等 1~2 秒才出画面，弱 CPU 播高码率/4K 可能掉帧。没有花屏的设备不要开。保存后自动重新加载当前频道。"
+            android:textSize="11sp"
+            android:textColor="@color/text_secondary" />
+
         <CheckBox
             android:id="@+id/cbAutoSwitch"
             android:layout_width="match_parent"
