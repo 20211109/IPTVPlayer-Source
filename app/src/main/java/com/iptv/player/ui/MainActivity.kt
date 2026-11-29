@@ -254,6 +254,26 @@ class MainActivity : AppCompatActivity() {
     private val vlcSwitchWatchdog = Runnable { finishVlcSwitch() }
 
     /**
+     * 本次换台的起点（elapsedRealtime）。
+     *
+     * 只为一件事：把「按下 → 出画」的真实耗时写进状态栏。用户反馈「换台转圈」时，
+     * 光靠体感分不清是「复用没生效（在重建内核，2~5 秒）」还是「复用生效了但首帧慢」——
+     * 这两个数在屏上，看一眼就知道该修哪里。
+     */
+    private var switchStartedAt = 0L
+    /** 本次换台走的是「复用」还是「重建」，随耗时一起显示 */
+    private var switchModeLabel = ""
+    /** 本次播放的解码描述（全硬解/全软解…），首帧回调里拼状态文案要用 */
+    private var currentDecodeDesc = ""
+    /**
+     * 复用内核换台的「转圈」延迟器。
+     *
+     * 复用 vout 时上一台的画面还在屏幕上，此时弹转圈反而像卡住 —— 直接盖着旧画面等出画
+     * 观感好得多。只有慢到 [SLOW_SWITCH_LOADING_MS] 还没出画，才把转圈放出来。
+     */
+    private var slowLoadingRunnable: Runnable? = null
+
+    /**
      * 换内核期间盖在画面上的「旧画面静止图」。
      *
      * 为什么需要它：Exo 一停，它的 surface 立刻变黑；VLC 又是新建一个 SurfaceView，
@@ -1679,6 +1699,11 @@ class MainActivity : AppCompatActivity() {
         }
         currentChannel = channel
         repo.setLastChannelName(channel.name)
+        // 换台计时起点：拨到「真正要去打开这一台」这一刻，界面上能查到实际耗时
+        if (playSettings.forceVlc) {
+            switchStartedAt = android.os.SystemClock.elapsedRealtime()
+            switchModeLabel = ""
+        }
 
         // 换台先清掉上一台的黑边判断结果，等出画后按新画面重新判断
         // 视频尺寸也要清：上一台是 4:3、这一台是 16:9 时，留着旧值会先错放大一次
@@ -1769,6 +1794,48 @@ class MainActivity : AppCompatActivity() {
         uiHandler.post {
             if (!isFinishing && !isDestroyed) openChannel(next)
         }
+    }
+
+    /**
+     * 「切台耗时」短标签，例如：` · 切台 0.9s（复用）`。
+     *
+     * 复用/重建这两个词是有用的：复用 = 几百毫秒级，重建 = 2~5 秒。看到「重建」就知道
+     * canSwitchInPlace 没生效，看到「复用 0.6s」还在转圈就知道是转圈没收干净。
+     */
+    private fun switchTimingLabel(): String {
+        if (!playSettings.forceVlc) return ""
+        val start = switchStartedAt
+        if (start <= 0L) return ""
+        val ms = (android.os.SystemClock.elapsedRealtime() - start).coerceAtLeast(0L)
+        val t = if (ms < 1_000) "${ms}ms" else String.format(java.util.Locale.US, "%.1fs", ms / 1000f)
+        val mode = switchModeLabel
+        return if (mode.isEmpty()) " · 切台 $t" else " · 切台 $t（$mode）"
+    }
+
+    /** 撤掉「慢换台才弹转圈」的延迟任务（不改可见性） */
+    private fun cancelSlowLoading() {
+        slowLoadingRunnable?.let { uiHandler.removeCallbacks(it) }
+        slowLoadingRunnable = null
+    }
+
+    /**
+     * 复用内核换台：先不弹转圈，慢到阈值才弹。
+     *
+     * 这一档屏幕上本来就还留着上一台的画面（vout 没销毁），立刻弹转圈等于告诉用户
+     * 「卡住了」；盖着旧画面等新画面顶上来，观感顺得多。
+     */
+    private fun showLoadingIfSlow() {
+        cancelSlowLoading()
+        pbLoading.visibility = View.GONE
+        val r = Runnable { pbLoading.visibility = View.VISIBLE }
+        slowLoadingRunnable = r
+        uiHandler.postDelayed(r, SLOW_SWITCH_LOADING_MS)
+    }
+
+    /** 收掉本轮换台的转圈与延迟任务 */
+    private fun hideLoadingInSwitch() {
+        cancelSlowLoading()
+        pbLoading.visibility = View.GONE
     }
 
     /**
@@ -2626,6 +2693,9 @@ class MainActivity : AppCompatActivity() {
             // 这是「换台秒播」唯一有量级收益的做法，其余都只是零头。
             val fb = fallbackPlayer
             if (fb != null && fb.canSwitchInPlace()) {
+                // 状态栏标注这一轮走的是「复用」：复用正常几百毫秒，看到这个字样就不用怀疑
+                // 「是不是又在重建内核」（重建会显示「重建」，2~5 秒）
+                switchModeLabel = "复用"
                 // 上一张静止图还盖着屏幕（只有连按才会出现这种情况）：直接沿用它，不再抓新的。
                 //
                 // 这时 vout 里刚被上一次 setMedia 清过，抓到的很可能就是黑帧 ——
@@ -2655,6 +2725,7 @@ class MainActivity : AppCompatActivity() {
             }
             // 首次起播，或窗口尺寸变了（横竖屏切换/进出全屏）必须重建：
             // 旧实例的 surface 要销毁，先把它的最后一帧抓下来盖住这段空档。
+            switchModeLabel = "重建"
             val sv = fb?.videoSurface()
             if (sv != null) {
                 // 与自动档同样的防抢台校验：抓帧是异步的，这段时间里用户完全可能又换了一台。
@@ -2729,6 +2800,7 @@ class MainActivity : AppCompatActivity() {
             handled = true
             // 这一轮结束了（失败也是结束）：先放开闸门，让连按时攒下的那一台能继续
             finishVlcSwitch()
+            cancelSlowLoading()
             releaseVlcFallback()
             playerViewRef?.visibility = View.VISIBLE
             if (VlcFallbackPlayer.isLineFailure(reason) &&
@@ -2750,10 +2822,11 @@ class MainActivity : AppCompatActivity() {
             if (handled) return@preparedCb
             fallbackTimeoutRunnable?.let { uiHandler.removeCallbacks(it) }
             fallbackTimeoutRunnable = null
-            pbLoading.visibility = View.GONE
+            hideLoadingInSwitch()
             updateMiniPlayButton()
             val decodeDesc = if (codecLabel == "全软解" || codecLabel == "全硬解") codecLabel else "${codecLabel}软解"
-            setStatus("$currentLineLabel · 播放中（$decodeDesc）", R.color.green)
+            currentDecodeDesc = decodeDesc
+            setStatus("$currentLineLabel · 播放中（$decodeDesc）${switchTimingLabel()}", R.color.green)
             // 复用换台也不采样了：全程 VLC 档的画幅在 play 之前就按窗口比例定稿，
             // 出画即最终画面，再采样只会多一次无意义的重排。
             holdSwitchFrame()
@@ -2764,6 +2837,15 @@ class MainActivity : AppCompatActivity() {
             // 出画即落定：解开「连按换台」的闸门，把攒下的那一台交给它
             finishVlcSwitch()
             cancelFirstFrameFallback()
+            // 首帧已经上屏：转圈无论如何都要收掉（Playing 事件个别会话会漏），
+            // 顺手把「按下 → 出画」的真实耗时写进状态栏
+            hideLoadingInSwitch()
+            if (currentDecodeDesc.isNotEmpty()) {
+                setStatus(
+                    "$currentLineLabel · 播放中（$currentDecodeDesc）${switchTimingLabel()}",
+                    R.color.green
+                )
+            }
             hideSwitchFrame(0L)
         }
         vlcFailedCb = { reason -> giveUp(reason) }
@@ -2780,7 +2862,9 @@ class MainActivity : AppCompatActivity() {
         if (frame != null) showSwitchFrame(frame, fullBleed = playSettings.forceVlc)
         pm.setSuspended(true)
         playerViewRef?.visibility = View.GONE
-        pbLoading.visibility = View.VISIBLE
+        // 复用换台不立刻弹转圈：上一台的画面还在，转圈一出来就是「卡住了」的观感。
+        // 慢到 SLOW_SWITCH_LOADING_MS 还没出画才弹（正常情况下全程不出现）。
+        showLoadingIfSlow()
         val audioDesc = when {
             codecLabel == "全软解" || codecLabel == "全硬解" -> codecLabel
             codecLabel.isBlank() || codecLabel == "音频" -> "音频"
@@ -2860,13 +2944,14 @@ class MainActivity : AppCompatActivity() {
             if (VlcFallbackPlayer.isLineFailure(reason) &&
                 playerManager?.switchToNextSourceAfterFallbackFailure() == true
             ) {
+                cancelSlowLoading()
                 pbLoading.visibility = View.VISIBLE
                 toast("这条线路软解卡住了，换线路重试")
                 return
             }
 
             // ② 所有线路的软解都失败过，才降级：保留画面、放弃声音
-            pbLoading.visibility = View.GONE
+            hideLoadingInSwitch()
             playerManager?.continueWithoutAudio()
             toast("${audioDesc}软解失败（$reason），已转为无声播放")
             setStatus("$currentLineLabel · 音频编码不支持，已无声播放", R.color.yellow)
@@ -2879,7 +2964,7 @@ class MainActivity : AppCompatActivity() {
             if (handled) return@preparedCb
             fallbackTimeoutRunnable?.let { uiHandler.removeCallbacks(it) }
             fallbackTimeoutRunnable = null
-            pbLoading.visibility = View.GONE
+            hideLoadingInSwitch()
             updateMiniPlayButton()
             // 出画后再按轨道比例定一次画幅：软解频道以前完全不走比例判断，
             // 手机上就一直留着左右黑边（这里补上，且与主内核同一套规则）。
@@ -2888,7 +2973,8 @@ class MainActivity : AppCompatActivity() {
             // VLC 的 Playing 事件代表音视频轨都已解出来，这时候是真的有声音了。
             // 全程 VLC 标记自带软/硬解字样，普通 MP2 场景才需要补「软解」。
             val decodeDesc = if (codecLabel == "全软解" || codecLabel == "全硬解") audioDesc else "${audioDesc}软解"
-            setStatus("$currentLineLabel · 播放中（$decodeDesc）", R.color.green)
+            currentDecodeDesc = decodeDesc
+            setStatus("$currentLineLabel · 播放中（$decodeDesc）${switchTimingLabel()}", R.color.green)
             // 软解路径出画更慢，多等一会儿再采样黑边
             scheduleAutoCrop(3_500L)
             if (playSettings.forceVlc) {
@@ -2908,6 +2994,14 @@ class MainActivity : AppCompatActivity() {
             // 出画即落定：解开「连按换台」的闸门，把攒下的那一台交给它
             finishVlcSwitch()
             cancelFirstFrameFallback()
+            // 首帧上屏：转圈与静止图都可以收了，耗时也一并写进状态栏
+            hideLoadingInSwitch()
+            if (currentDecodeDesc.isNotEmpty()) {
+                setStatus(
+                    "$currentLineLabel · 播放中（$currentDecodeDesc）${switchTimingLabel()}",
+                    R.color.green
+                )
+            }
             // 首帧已经画上去了，静止图可以直接淡出（淡出本身还有 200ms 过渡）。
             hideSwitchFrame(0L)
         }
@@ -2980,6 +3074,8 @@ class MainActivity : AppCompatActivity() {
     private fun releaseVlcFallback() {
         fallbackTimeoutRunnable?.let { uiHandler.removeCallbacks(it) }
         fallbackTimeoutRunnable = null
+        // 转圈的延迟任务也要一起撤，否则内核都放掉了还会凭空冒出一个转圈
+        cancelSlowLoading()
         // 会话回调一并断掉：内核已销毁，迟到的回调不该再改界面状态
         vlcPreparedCb = null
         vlcFirstFrameCb = null
@@ -3572,6 +3668,9 @@ class MainActivity : AppCompatActivity() {
         uiHandler.removeCallbacks(vlcSwitchWatchdog)
         vlcSwitchInFlight = false
         pendingChannel = null
+        switchStartedAt = 0L
+        switchModeLabel = ""
+        cancelSlowLoading()
         // 退出时把顶部信息条复位成可见，下次进来不会看到一片空白
         topPanel.animate().cancel()
         topPanel.alpha = 1f
@@ -4134,6 +4233,15 @@ private const val VLC_FIRST_FRAME_TIMEOUT_MS = 6_000L
  * 重建还没落定时放行。
  */
 private const val VLC_SWITCH_SETTLE_TIMEOUT_MS = 6_000L
+
+/**
+ * 复用内核换台时，多久还没出画才弹转圈。
+ *
+ * 这一档正常几百毫秒就出画（vout 一直在，只换 media），根本不该出现转圈；
+ * 而屏幕上此时还留着上一台的画面，立刻弹转圈 = 告诉用户「卡住了」。
+ * 所以宁可先盖着旧画面等，超过这个时长还没动静才把转圈放出来。
+ */
+private const val SLOW_SWITCH_LOADING_MS = 1_200L
 
 /**
  * 起播预热的 TCP 连接超时。

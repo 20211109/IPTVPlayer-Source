@@ -342,9 +342,13 @@ class VlcFallbackPlayer(
             voutSeen = true
         }
         firstFrameReported = true
+        // 复用 vout 的换台不需要那么长的稳定期：vout 一直活着、上一帧还在，
+        // Playing 之后新首帧几乎立刻就到，再压 260ms 纯属让用户多看一会儿定格。
+        // 重建路径（vout 刚建）保持原值，那里确实要等一帧真正画上去。
+        val settle = if (voutReused) REUSE_FIRST_FRAME_SETTLE_MS else FIRST_FRAME_SETTLE_MS
         mainHandler.postDelayed({
             if (!released && g == generation) onFirstFrame?.invoke()
-        }, FIRST_FRAME_SETTLE_MS)
+        }, settle)
     }
 
     /** host 尺寸变化（横竖屏切换）时也要重算自定义缩放的视图尺寸 */
@@ -1181,6 +1185,15 @@ class VlcFallbackPlayer(
          * 覆盖这一步；宁可多盖一小会儿静止图，也不要揭开就露黑屏。
          */
         const val FIRST_FRAME_SETTLE_MS = 260L
+
+        /**
+         * 复用 vout 换台时，「Playing → 认为首帧已上屏」的稳定期。
+         *
+         * 复用路径的 vout 一直活着、上一帧还在屏幕上，Playing 之后新首帧几乎立刻就到；
+         * 再按 260ms 压着只会让用户多看一会儿上一台的定格（界面上的「切台 0.9s」里
+         * 有近三分之一是这段白等）。取 80ms，够一帧 30fps 的画面画上去。
+         */
+        const val REUSE_FIRST_FRAME_SETTLE_MS = 80L
 
         /**
          * 换台复用 vout 时，「Playing 之后再看一眼 voutCount / 报首帧」的延迟。
