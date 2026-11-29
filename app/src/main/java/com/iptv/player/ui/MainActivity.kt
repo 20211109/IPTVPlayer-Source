@@ -1182,6 +1182,7 @@ class MainActivity : AppCompatActivity() {
         }
         lifecycleScope.launch {
             var updated = 0
+            var failed = 0
             var failReason = ""
             // 解析 1800+ 行的聚合源在主线程会明显卡顿，整段下载+解析都放在 IO
             var fresh: List<Channel> = emptyList()
@@ -1190,15 +1191,19 @@ class MainActivity : AppCompatActivity() {
                     if (seq != sourceRefreshSeq) return@withContext
                     val result = PlaylistLoader.load(s.url, true)
                     if (result.isFailure) {
+                        failed++
                         if (failReason.isBlank()) {
-                            failReason = "下载失败：${result.exceptionOrNull()?.message ?: "网络异常"}"
+                            failReason = describeRefreshFailure(s.name, result.exceptionOrNull())
                         }
                         continue
                     }
                     val raw = result.getOrNull() ?: continue
                     // 解析不到频道视为失败，保留旧 raw，不用空内容覆盖缓存
                     if (M3uParser.parse(raw, s.url).isEmpty()) {
-                        if (failReason.isBlank()) failReason = "内容解析不到频道"
+                        failed++
+                        if (failReason.isBlank()) {
+                            failReason = "${s.name.ifBlank { "订阅源" }}：内容解析不到频道"
+                        }
                         continue
                     }
                     repo.updatePlaylistSource(s.id, raw = raw)
@@ -1222,9 +1227,36 @@ class MainActivity : AppCompatActivity() {
                     currentChannel?.let { ch -> resyncPlayingSilently(ch) }
                 }
             } else {
-                sourceRefreshLastResult = if (failReason.isBlank()) "内容无变化" else failReason
+                sourceRefreshLastResult = when {
+                    failReason.isBlank() -> "内容无变化"
+                    // 多个源全军覆没时点明「全都失败」，只有一个源就直接报它的原因
+                    targets.size > 1 && failed >= targets.size -> "$failed 个源全失败 · $failReason"
+                    else -> failReason
+                }
             }
         }
+    }
+
+    /**
+     * 把「刷新失败」翻译成一句人话，并带上源的名字。
+     *
+     * 原来直接把 OkHttp 的原始异常信息贴上去（`Unable to resolve host "xxx": No address
+     * associated with hostname`），设置页那一行只有 200dp、单行、末尾省略，于是永远被截成
+     * 「下载失败：Unable to resolve h…」—— 既看不出是哪个源，也看不出到底是什么毛病。
+     * 这里按异常类型归类成短词，用户一眼能判断该查网络还是该换源。
+     */
+    private fun describeRefreshFailure(sourceName: String, e: Throwable?): String {
+        val what = when (e) {
+            is java.net.UnknownHostException -> "域名解析失败"
+            is java.net.SocketTimeoutException -> "连接超时"
+            is java.net.ConnectException -> "无法连接服务器"
+            is javax.net.ssl.SSLException -> "证书或 SSL 错误"
+            // PlaylistLoader 自己抛的：HTTP 404 / 内容为空
+            is IllegalStateException -> e.message ?: "服务器返回异常"
+            else -> "网络异常"
+        }
+        val name = sourceName.ifBlank { "订阅源" }
+        return "$name：$what"
     }
 
     /**

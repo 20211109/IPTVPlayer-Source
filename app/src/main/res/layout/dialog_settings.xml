@@ -350,8 +350,8 @@
             <TextView
                 android:id="@+id/vRefreshResult"
                 style="@style/SettingValueReadonly"
-                android:maxWidth="200dp"
-                android:maxLines="1"
+                android:maxWidth="220dp"
+                android:maxLines="2"
                 android:ellipsize="end"
                 android:text="尚未刷新" />
         </LinearLayout>
