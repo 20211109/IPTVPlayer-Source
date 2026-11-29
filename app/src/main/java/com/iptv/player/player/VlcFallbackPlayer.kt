@@ -728,10 +728,19 @@ class VlcFallbackPlayer(
                     // 不像 IJK 的 prepared 那样只代表容器解析成功。
                     MediaPlayer.Event.Playing -> mainHandler.post {
                         if (!released && g == generation) {
-                            applyScaleTypeAsync()
-                            // 强制显示比例必须在 vout 存在之后下发才生效；
-                            // 每次新会话（起播 / 重建）都要重灌一遍，否则重建后回到原始比例。
-                            applyDisplayAspect()
+                            // 只有**新建的 vout** 才需要重灌缩放/显示比例（新 vout 是白纸一张）。
+                            //
+                            // 复用 vout 换台时这两个参数本来就挂在那个 vout 上，重发一次没收益，
+                            // 代价却是 libvlc 把视口重算一遍 —— 竖屏窗口里放一条 16:9 的画面，
+                            // 重算的瞬间被拉满整屏再缩回来，用户看到的就是「屏幕上下拉一下」。
+                            // 下面 400ms/1200ms 的两次重试同理，只属于「vout 刚 attach」的场景。
+                            //
+                            // 这正是 v1.116 换台看着「卡、抽一下」的真正来源：
+                            // 一次换台在 Playing + 0.4s + 1.2s 各重排一次视口，连着重排三次。
+                            if (!voutReused) {
+                                applyScaleTypeAsync()
+                                applyDisplayAspect()
+                            }
                             layoutSurface()
                             // 出画面之后再开始盯「卡死」：起播阶段的缓冲不算
                             startStallWatch()
@@ -745,18 +754,21 @@ class VlcFallbackPlayer(
                             // 补两次：裁切/拉伸在不同机型上生效时机不一样，重试比「猜」便宜。
                             // 显示比例同理：vout 刚 attach 时下发可能被拒，补两次。
                             // 这一步是即时生效的（不重建），多补几次没有副作用。
-                            mainHandler.postDelayed({
-                                if (!released && g == generation) {
-                                    applyScaleTypeAsync()
-                                    applyDisplayAspect()
-                                }
-                            }, 400L)
-                            mainHandler.postDelayed({
-                                if (!released && g == generation) {
-                                    applyScaleTypeAsync()
-                                    applyDisplayAspect()
-                                }
-                            }, 1200L)
+                            // —— 但「复用 vout」不适用：那里没有 attach，重发只是白排一次视口。
+                            if (!voutReused) {
+                                mainHandler.postDelayed({
+                                    if (!released && g == generation) {
+                                        applyScaleTypeAsync()
+                                        applyDisplayAspect()
+                                    }
+                                }, 400L)
+                                mainHandler.postDelayed({
+                                    if (!released && g == generation) {
+                                        applyScaleTypeAsync()
+                                        applyDisplayAspect()
+                                    }
+                                }, 1200L)
+                            }
                         }
                     }
 
@@ -778,12 +790,14 @@ class VlcFallbackPlayer(
                                 voutSeen = true
                                 // vout 一建立就补一次显示比例：此时下发最容易生效，
                                 // 首帧画上去就已经是铺满的几何，界面揭图时看不到任何跳变。
-                                applyDisplayAspect()
-                                // 换台时故意没发缩放（见 reapplyLayoutOnNewVout）：
-                                // 如果 VLC 真把渲染输出重建了，这里补上，否则新 vout 会停在默认值
                                 if (reapplyLayoutOnNewVout) {
+                                    // 复用换台时 VLC 真的重开了渲染输出：新 vout 是白纸，两个都要灌
                                     reapplyLayoutOnNewVout = false
+                                    applyDisplayAspect()
                                     applyScaleTypeAsync()
+                                } else if (!voutReused) {
+                                    // 首播 / 重建：缩放已在 play() 之前下发，这里只补显示比例
+                                    applyDisplayAspect()
                                 }
                                 maybeReportFirstFrame(g)
                             }
