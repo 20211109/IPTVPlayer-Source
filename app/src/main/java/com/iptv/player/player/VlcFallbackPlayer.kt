@@ -61,7 +61,15 @@ class VlcFallbackPlayer(
      * VLC 内核上报视频真实宽高（已折算像素宽高比）。全程 VLC 模式下 Exo 被挂起、
      * 拿不到轨道尺寸，界面侧的去黑边就没了依据 —— 靠这个回调补上，软解/硬解通用。
      */
-    private val onVideoSize: ((Int, Int) -> Unit)? = null
+    private val onVideoSize: ((Int, Int) -> Unit)? = null,
+    /**
+     * 视频**真正开始渲染**（vout 建立且首帧已画上去）时回调。
+     *
+     * 为什么不能拿 onPrepared（Playing 事件）当出画信号：Playing 只代表音视频轨已解出来，
+     * 视频输出可能还在建、首帧还没画。界面此时揭掉静止图，露出来的就是黑屏 ——
+     * 用户说的「选中频道后黑屏 3 秒」正是这个错位。这个回调才是「可以揭图了」的时刻。
+     */
+    private val onFirstFrame: (() -> Unit)? = null
 ) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -184,6 +192,14 @@ class VlcFallbackPlayer(
         bufferAspect = a
         bufferW = 0
         bufferH = 0
+        // 立刻按新比例重算缓冲尺寸，**不能等到 restartRunnable 里再算**。
+        //
+        // 这是一个曾让「拉伸铺满」永远不生效的死角：上面刚把 bufferW/H 清成 0，
+        // 而 restartRunnable 是拿 targetSurfaceSize() 跟当前 vout 尺寸比，决定要不要重建。
+        // bufferW/H 为 0 时 targetSurfaceSize() 会退回到「视图尺寸」（= 满屏），
+        // 与 attach 时交给 VLC 的窗口尺寸完全相同 → 判定「尺寸没变」→ 直接 return，
+        // 于是缓冲比例永远更新不了、黑边永远在（用户看到的就是「提示已铺满、画面没动」）。
+        computeBuffer()
         if (!released && player != null) scheduleRestart()
     }
 
@@ -207,6 +223,29 @@ class VlcFallbackPlayer(
     private var engineWaitTries = 0
     private var lastRestartAt = 0L
     private var restartPending = false
+
+    /** 本代会话的 playing 事件是否已到 */
+    private var playingSeen = false
+    /** 本代会话是否已建立视频输出（vout） */
+    private var voutSeen = false
+    /** 本代会话是否已把「首帧出画」通知过界面（每代只报一次） */
+    private var firstFrameReported = false
+
+    /**
+     * 「首帧出画」的判定：Playing 到了（轨已解出）+ vout 已建立（有渲染目标），
+     * 再等 [FIRST_FRAME_SETTLE_MS] 让首帧真正画上去，才通知界面揭静止图。
+     *
+     * 这两个条件缺一不可：只有 Playing 时视频可能还没开始渲染（界面一揭就是黑屏）；
+     * 只有 Vout 时可能还没解码出画面。
+     */
+    private fun maybeReportFirstFrame(g: Int) {
+        if (firstFrameReported || !playingSeen || !voutSeen) return
+        if (released || g != generation) return
+        firstFrameReported = true
+        mainHandler.postDelayed({
+            if (!released && g == generation) onFirstFrame?.invoke()
+        }, FIRST_FRAME_SETTLE_MS)
+    }
 
     /** host 尺寸变化（横竖屏切换）时也要重算自定义缩放的视图尺寸 */
     private val hostLayoutListener = View.OnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
@@ -402,6 +441,10 @@ class VlcFallbackPlayer(
     private fun beginSession(url: String) {
         val g = ++generation
         engineWaitTries = 0
+        // 新会话：首帧判定状态归零（重建/换源后要重新等一次「真出画」）
+        playingSeen = false
+        voutSeen = false
+        firstFrameReported = false
         val sv = SurfaceView(context).apply {
             // 兜底内核的 surface 只负责出画面：不能抢焦点、不能吃触摸，
             // 否则在部分机型上会把上层按钮的点击吞掉。
@@ -511,9 +554,12 @@ class VlcFallbackPlayer(
                                 layoutSurface()
                                 // 出画面之后再开始盯「卡死」：起播阶段的缓冲不算
                                 startStallWatch()
+                                playingSeen = true
                                 onPrepared()
                                 // 上报视频真实宽高给界面去黑边（全程 VLC 模式下 Exo 不报尺寸）
                                 reportVideoSize(g)
+                                // 若 vout 早已建立（Vout 先于 Playing 到达），这里补一次首帧通知
+                                maybeReportFirstFrame(g)
                                 // vout 刚 attach 时 setVideoScale 有可能被拒（异常还被吞掉），
                                 // 补两次：裁切/拉伸在不同机型上生效时机不一样，重试比「猜」便宜。
                                 mainHandler.postDelayed({
@@ -527,6 +573,23 @@ class VlcFallbackPlayer(
 
                         MediaPlayer.Event.EncounteredError -> mainHandler.post {
                             if (!released && g == generation) fail(ERR_DECODE)
+                        }
+
+                        // Vout 建立 = 视频输出开始真正渲染。这才是「有画面了」的信号，
+                        // 比 Playing 晚但准。再等一小会儿让首帧画上去，然后通知界面揭图：
+                        // 静止图揭开的那一帧就是视频画面，不会露出黑屏。
+                        //
+                        // 注意 Vout 可能早于 Playing（窗口先建、轨后到），所以这里
+                        // 只在「vout 已有、且 Playing 已到」时才认，避免提前揭图。
+                        MediaPlayer.Event.Vout -> {
+                            val voutCount = try { event.voutCount } catch (t: Throwable) { 0 }
+                            if (voutCount > 0) {
+                                mainHandler.post {
+                                    if (released || g != generation) return@post
+                                    voutSeen = true
+                                    maybeReportFirstFrame(g)
+                                }
+                            }
                         }
                     }
                 }
@@ -868,6 +931,14 @@ class VlcFallbackPlayer(
         /** 上报视频尺寸的重试：Playing 刚到时轨道详情偶尔还没填充（8 × 250ms = 2 秒） */
         const val VIDEO_SIZE_REPORT_MAX_TRIES = 8
         const val VIDEO_SIZE_REPORT_STEP_MS = 250L
+
+        /**
+         * Vout 建立后再等多久才认为「首帧真的画上去了」。
+         *
+         * Vout 只代表渲染目标建好，第一帧还要走一次解码→上传纹理。留 260ms
+         * 覆盖这一步；宁可多盖一小会儿静止图，也不要揭开就露黑屏。
+         */
+        const val FIRST_FRAME_SETTLE_MS = 260L
 
         /** 两次重建的最小间隔，防止尺寸抖动导致反复重建 */
         const val RESTART_COOLDOWN_MS = 3000L

@@ -243,6 +243,15 @@ class MainActivity : AppCompatActivity() {
     private var kernelSwitchHideRunnable: Runnable? = null
 
     /**
+     * 全程 VLC 档「等首帧」的兜底揭图任务。
+     *
+     * 正常情况下 onFirstFrame（vout 建立 + 首帧画上去）会撤掉它并揭图；但个别机型/流
+     * 可能不回调 Vout，不能让静止图一直盖着 —— 到点无论如何揭掉，宁可有一次黑屏，
+     * 也不能看起来像卡死。
+     */
+    private var firstFrameFallbackRunnable: Runnable? = null
+
+    /**
      * 自动去黑边当前生效的方式（运行时状态，不落盘；换台/换源都重新判断）。
      *
      * 1.60 起不再用「放大到 xx%」这种中间量：一是百分比在 SurfaceView 上不可靠，
@@ -271,6 +280,19 @@ class MainActivity : AppCompatActivity() {
      */
     private var lastVideoW = 0
     private var lastVideoH = 0
+
+    /**
+     * 从黑边采样反推出的视频宽高比（0 = 没有）。
+     *
+     * 为什么需要它：全程 VLC 硬解档下 `currentVideoTrack` 经常拿不到宽高，
+     * lastVideoW/H 一直是 0 —— 而「拉伸铺满」（setStretchAspect）恰恰需要视频比例。
+     * 没有它，硬解档的黑边就永远修不掉。
+     *
+     * 采样图是 96×54、由整幅 SurfaceView 缩放而来（两个轴独立缩放），所以
+     * 「有效画面宽占比 × 视图宽」和「有效画面高占比 × 视图高」能还原真实视频矩形，
+     * 两者相除就是视频比例。这是在拿不到轨道信息时唯一可靠的来源。
+     */
+    private var sampledVideoAspect = 0f
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -1562,6 +1584,7 @@ class MainActivity : AppCompatActivity() {
         // 视频尺寸也要清：上一台是 4:3、这一台是 16:9 时，留着旧值会先错放大一次
         lastVideoW = 0
         lastVideoH = 0
+        sampledVideoAspect = 0f
         resetAutoCrop()
         applyVideoLayout()
 
@@ -1973,36 +1996,46 @@ class MainActivity : AppCompatActivity() {
         }
         // 兜底内核（VLC）有自己的一套画面比例计算，同步应用同一份决策。
         //
-        // 关键：VLC 的「自动去黑边」必须走 ScaleType，**绝不能改 SurfaceView 尺寸**。
-        // 尺寸一变，libvlc 就认为窗口变了，要重建整条 vout 管线（2–5 秒），而黑边判断
-        // 恰好发生在起播后几秒 —— 这就是「切到软解后播 5 秒左右突然卡住」的成因。
+        // 自动档（1.96 行为）仍走 ScaleType；全程 VLC 档必须走「改渲染缓冲」，
+        // 因为这台机器的 VLC 视频输出不认 setVideoScale（1.61 实测）。两者在本函数
+        // 的 VLC 分支里分开处理，别混在一起。
         fallbackPlayer?.let { fb ->
             val vlcCrop = autoActive && cropMode == CropMode.CROP
             val vlcStretch = autoActive && cropMode == CropMode.STRETCH
-            fb.setAutoFill(vlcCrop)
-            val videoAspect = if (lastVideoH > 0 && lastVideoW > 0) lastVideoW.toFloat() / lastVideoH else 0f
+            // 全程 VLC 档不下发 ScaleType：不生效，反而会让 vout 内部无谓重排一次
+            //（1.86 的「整块画面往右放大一瞬间又恢复」就是这么来的）。这一档的画幅
+            // 统一由下面的 setStretchAspect（改渲染缓冲）负责。
+            if (!playSettings.forceVlc) fb.setAutoFill(vlcCrop)
+            // 视频比例：优先用轨道上报的真实宽高；拿不到就用黑边采样反推的值
+            //（全程 VLC 硬解档常常没有轨道宽高，没有这个兜底，拉伸就永远没有比例可用）。
+            val videoAspect = when {
+                lastVideoH > 0 && lastVideoW > 0 -> lastVideoW.toFloat() / lastVideoH
+                sampledVideoAspect > 0f -> sampledVideoAspect
+                else -> 0f
+            }
 
             if (playSettings.forceVlc) {
-                // 全程 VLC 档（软解/硬解）：几何一律走内核原生的 ScaleType，即时生效、不重建管线。
+                // 全程 VLC 档（软解/硬解）：去黑边只能走「改渲染缓冲 + 系统合成器拉伸」。
                 //
-                // 这是「不黑屏」的关键：这一档 Exo 被挂起，视频尺寸只能 Playing 后才上报，
-                // 而 Playing 后再调 setStretchAspect/setFitAspect（改缓冲/视图尺寸）必然触发
-                // libvlc 重建整条 vout（2–5 秒），用户看到的就是「画面一闪 + 几秒黑屏」。
-                // VLC 自带的 SURFACE_FILL（裁切铺满）/ SURFACE_FIT_SCREEN（拉伸铺满）由内核按
-                // 视频真实比例计算，不需要应用层知道尺寸，也不会重建 —— 成熟播放器的做法。
-                // 竖屏的 fitAspect（视频层=视频矩形）只留给自动档：那是 1.96 已验证的路径。
-                fb.setStretchAspect(0f)
+                // 为什么不走 setAutoFill / setVideoScale：本项目 1.61 在真机上实测过 ——
+                // SURFACE_FILL / SURFACE_FIT_SCREEN 下发后画面依旧是 best-fit 居中留边，
+                // 异常还被库内部吞掉（连日志都没有）。这台机器的 VLC 视频输出压根不认
+                // 缩放指令。v1.102 改走 ScaleType 后黑边「一点没动」正是这个原因，
+                // 那条路是走不通的，不要再回去。
+                //
+                // 唯一有效的是 setStretchAspect：把渲染缓冲做成视频比例（高度跟宿主一致、
+                // 宽度按比例缩），视图仍然满屏，由系统合成器把这块缓冲拉到整层 —— 黑边消失。
+                // 代价是比例不完全一致时会轻微横向拉伸；这是 SurfaceView 上唯一能真正生效
+                // 的手段，「提示已铺满、画面没动」比轻微变形糟得多。
+                //
+                // 注意：改缓冲尺寸必然触发一次 vout 重建（2–5 秒）。所以界面侧必须用静止图
+                // 把重建期整段盖住（onRestarting 重新计时 → onFirstFrame 才揭）。
                 fb.setFitAspect(0f)
-                val vlcMode = when {
-                    vlcCrop -> "fit"
-                    vlcStretch -> "stretch"   // → SURFACE_FIT_SCREEN，内核拉伸铺满
-                    else -> playSettings.zoomMode
-                }
-                fb.applyLayout(vlcMode, if (autoActive) 100 else playSettings.zoomScalePct)
-                // applyLayout 只改 zoomMode 字段、不自己下发 ScaleType；而 setVideoScale 才是
-                // 真正让内核按新画幅渲染的那一步。再调一次 setAutoFill（幂等、值不变也下发）
-                // 触发按最新 zoomMode 重算并下发 ScaleType —— 这是黑边能真正消失的必要一步。
-                fb.setAutoFill(vlcCrop)
+                // CROP 与 STRETCH 在这一档统一落到「拉伸铺满」：裁切要求视图超出父容器，
+                // 而 SurfaceView 撑出屏幕会被系统压回可见区（1.58 的坑），只有 TextureView 能做到。
+                val vlcFill = autoActive && cropMode != CropMode.NONE
+                fb.setStretchAspect(if (vlcFill) videoAspect else 0f)
+                fb.applyLayout(playSettings.zoomMode, if (autoActive) 100 else playSettings.zoomScalePct)
             } else {
                 // 自动档（1.96 行为）：原样，一行不改。
                 // 拉伸铺满：把「视频比例」交给兜底内核，让它用这个比例去建渲染缓冲，
@@ -2228,6 +2261,20 @@ class MainActivity : AppCompatActivity() {
             retryAutoCrop()
             return
         }
+        // 拿不到轨道尺寸时（全程 VLC 硬解档常见），从黑边反推视频比例：
+        // 有效画面宽 = 视图宽 × (1-左黑-右黑)，有效画面高 = 视图高 × (1-上黑-下黑)。
+        // 采样图两轴独立缩放，所以这两个占比可以直接乘到视图像素上。
+        if (lastVideoW <= 0 || lastVideoH <= 0) {
+            val sv = fallbackPlayer?.videoSurface()
+            if (sv != null && sv.width > 0 && sv.height > 0) {
+                val contentW = sv.width * (1f - insets.horizontal)
+                val contentH = sv.height * (1f - insets.vertical)
+                if (contentW > 0f && contentH > 0f) {
+                    val a = contentW / contentH
+                    if (a > 0.2f && a < 6f) sampledVideoAspect = a
+                }
+            }
+        }
         val needed = BlackBarDetector.requiredScalePct(insets)
         if (needed <= 102) {
             // 这条源本来就没黑边（换源后很常见）：把上一轮可能存在的处理撤掉
@@ -2410,10 +2457,24 @@ class MainActivity : AppCompatActivity() {
                 setStatus("$currentLineLabel · 播放中（$decodeDesc）", R.color.green)
                 // 软解路径出画更慢，多等一会儿再采样黑边
                 scheduleAutoCrop(3_500L)
-                // 全程 VLC 档的几何已改走内核原生 ScaleType（即时生效、不重建），
-                // 不再需要「等真实尺寸就绪才揭图」的门控。Playing 就是真的出画了，
-                // 按常规时长揭掉静止图即可 —— 点开即看到画面，不再多等一轮重建。
-                hideSwitchFrame(switchFrameHoldMs())
+                if (playSettings.forceVlc) {
+                    // 全程 VLC 档：Playing 只代表音视频轨已解出来，视频输出可能还在建、
+                    // 首帧还没画上去。这里绝不能揭图 —— 一揭就是黑屏，这正是用户反馈的
+                    // 「选中频道后黑屏 3 秒」。改由 onFirstFrame（vout 建立 + 首帧画上去）来揭。
+                    // 同时排一道兜底：个别机器不回调 Vout，到点无论如何要揭，不能一直盖着。
+                    holdSwitchFrame()
+                    scheduleFirstFrameFallback()
+                } else {
+                    // 自动档（1.96 行为）：原样按固定时长揭图，一行不改
+                    hideSwitchFrame(switchFrameHoldMs())
+                }
+            },
+            // 视频真正开始渲染了：此时揭掉静止图，揭开的那一帧就是视频画面，全程无黑屏。
+            onFirstFrame = firstFrameCb@{
+                if (handled) return@firstFrameCb
+                cancelFirstFrameFallback()
+                // 首帧已经画上去了，静止图可以直接淡出（淡出本身还有 200ms 过渡）。
+                hideSwitchFrame(0L)
             },
             onFailed = { reason -> giveUp(reason) },
             // 横竖屏切换 / 画面比例变化时 VLC 要按新尺寸重建视频输出：
@@ -2422,9 +2483,17 @@ class MainActivity : AppCompatActivity() {
                 if (!handled) {
                     pbLoading.visibility = View.VISIBLE
                     setStatus("$currentLineLabel · 画面重排中…", R.color.yellow)
-                    // 重建期间 VLC 的画面会短暂消失/错位。静止图还在的话就继续盖着并重新计时，
-                    // 否则用户会先看到「往右一拉」、再看到「上下缩一下」。
-                    extendSwitchFrameHold(switchFrameHoldMs())
+                    // 重建期间 VLC 的画面会短暂消失/错位。静止图还在的话就继续盖着。
+                    //
+                    // 全程 VLC 档的重排是「改渲染缓冲去黑边」逼出来的，会真的重建整条管线
+                    //（2–5 秒）。这段期间绝不能按固定时长揭图 —— 否则就是「画面一闪 + 几秒黑屏」。
+                    // 这里保持盖住、不排揭图，交给重建完成后的 onFirstFrame 来揭。
+                    if (playSettings.forceVlc) {
+                        holdSwitchFrame()
+                        scheduleFirstFrameFallback()
+                    } else {
+                        extendSwitchFrameHold(switchFrameHoldMs())
+                    }
                 }
             },
             // 与 Exo 侧的「直播延迟」同量级：用户把这个值调大后，两条内核都要跟着变厚，
@@ -2439,12 +2508,12 @@ class MainActivity : AppCompatActivity() {
                         lastVideoW = vw
                         lastVideoH = vh
                         if (playSettings.forceVlc) {
-                            // 全程 VLC 档：尺寸到得晚（Playing 之后），但几何已经改走内核原生
-                            // ScaleType（SURFACE_FILL/FIT_SCREEN），不需要、也绝不能在这里改
-                            // setFitAspect/setStretchAspect —— 那会重建管线 2–5 秒（黑屏根因）。
-                            // 这里只按确定性比例刷新一次去黑边决策；applyVideoLayout 的 VLC 分支
-                            // 已保证全程 VLC 档下发的是不重建的 ScaleType，且 fromBlackBarSample
-                            // 之外仍走 videoNarrowerThanHost 闸（此处尺寸已拿到，闸能正确判断）。
+                            // 全程 VLC 档：拿到真实尺寸了，按确定性比例判一次画幅。
+                            //
+                            // 判出需要铺满时会走 setStretchAspect（改渲染缓冲）→ 触发一次
+                            // vout 重建。此时静止图还盖着（onPrepared 不揭图），重建完成后由
+                            // onFirstFrame 才揭开 —— 用户看不到黑屏，也看不到黑边跳动。
+                            // 这是「尺寸只能出画后才知道」这一档唯一能真正去掉黑边的路径。
                             applyAspectCrop(silent = true, force = true)
                         } else {
                             // 自动档（1.96 行为）：原样，只刷新去黑边决策
@@ -2680,6 +2749,44 @@ class MainActivity : AppCompatActivity() {
         hideSwitchFrame(delayMs)
     }
 
+    /**
+     * 保持静止图盖住、**不排揭图**（全程 VLC 档重建期间用）。
+     *
+     * 与 [extendSwitchFrameHold] 的区别：那个到点一定会揭；这个只是撤掉已有的揭图排期，
+     * 把「什么时候揭」完全交给 onFirstFrame（真出画）或兜底超时。
+     * 重建要 2–5 秒，任何固定时长都会盖不住 —— 那就是「一闪 + 几秒黑屏」的成因。
+     */
+    private fun holdSwitchFrame() {
+        kernelSwitchHideRunnable?.let { uiHandler.removeCallbacks(it) }
+        kernelSwitchHideRunnable = null
+        kernelSwitchHidePending = false
+    }
+
+    /**
+     * 全程 VLC 档：排一道「首帧迟迟不来就强制揭图」的兜底。
+     *
+     * 正常路径由 onFirstFrame 撤销它；只有当 VLC 一直不回调 Vout 时才会真正触发。
+     */
+    private fun scheduleFirstFrameFallback() {
+        if (!playSettings.forceVlc) return
+        cancelFirstFrameFallback()
+        val r = Runnable {
+            firstFrameFallbackRunnable = null
+            if (!isFinishing && !isDestroyed && kernelSwitchFrame != null &&
+                pagePlayer.visibility == View.VISIBLE
+            ) {
+                hideSwitchFrame(0L)
+            }
+        }
+        firstFrameFallbackRunnable = r
+        uiHandler.postDelayed(r, VLC_FIRST_FRAME_TIMEOUT_MS)
+    }
+
+    private fun cancelFirstFrameFallback() {
+        firstFrameFallbackRunnable?.let { uiHandler.removeCallbacks(it) }
+        firstFrameFallbackRunnable = null
+    }
+
     private fun fadeOutFrame(iv: ImageView, bmp: Bitmap?) {
         fun finish() {
             // 只有引用仍指向这一次的对象才清空：淡出期间可能已经贴上了新一轮的图，
@@ -2710,6 +2817,8 @@ class MainActivity : AppCompatActivity() {
         kernelSwitchHideRunnable?.let { uiHandler.removeCallbacks(it) }
         kernelSwitchHideRunnable = null
         kernelSwitchHidePending = false
+        // 全程 VLC 档的「等首帧」兜底同理：切台后它不能落到新频道的画面上
+        cancelFirstFrameFallback()
         val iv = kernelSwitchFrame ?: return
         kernelSwitchFrame = null
         val bmp = kernelSwitchBitmap
@@ -3426,6 +3535,15 @@ private const val SWITCH_FRAME_HOLD_VERTICAL_FIT_MS = 700L
 
 /** 静止图淡出时长：太长会像卡了一下，太短又能看到硬切 */
 private const val SWITCH_FRAME_FADE_MS = 200L
+
+/**
+ * 全程 VLC 档：等「视频真正出画」的兜底上限。
+ *
+ * 这一档 VLC 起播要缓冲、去黑边还要重建一次管线，整段可能 3–6 秒；正常由 onFirstFrame
+ * 结束遮挡。这个上限只防「VLC 一直不回调 Vout」的极端情况 —— 到点强制揭图，
+ * 宁可这一种偶尔露一次黑屏，也不能让静止图一直盖着像卡死。
+ */
+private const val VLC_FIRST_FRAME_TIMEOUT_MS = 6_000L
 
 /**
  * 抓「切换前最后一帧」的超时。
