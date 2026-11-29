@@ -103,9 +103,14 @@ class VlcFallbackPlayer(
      * 出画后才缩成视频比例 —— 这就是竖屏下「先往左右拉一下、再上下缩一下」的来源，
      * 也是 1.82~1.84 反复加长遮挡始终盖不住的原因：那两下是 vout 内部的重排，不是黑帧。
      *
-     * 与其事后遮挡，不如一开始就让 SurfaceView 本身等于视频矩形：
-     * 交给 libvlc 的窗口尺寸 `setWindowSize()` 也是这个矩形，等比例窗口上 best-fit
-     * 就是满铺 —— 第一帧即最终形态，全程没有缩放动作，也不会出现「窗口尺寸对不上要重建」。
+     * 1.94 实测补强：libvlc 是拿「渲染缓冲 ANativeWindow」和 `setWindowSize()` 两份尺寸
+     * 算视口的，所以这三处必须完全相等：
+     *   视图布局尺寸 = 渲染缓冲尺寸 = setWindowSize 尺寸
+     * 1.88 只把缓冲/窗口固定成 1920×1080，视图却还是 1256×706；一旦 setFixedSize
+     * 在真机上没生效（缓冲退回视图尺寸），libvlc 仍按 1920×1080 算视口，
+     * 就是「视口 > 缓冲 → 按大视口渲染、超出部分被裁」→ 内容等比放大约 1.7 倍后恢复。
+     * 现在三处统一取视频矩形尺寸（由宿主实际尺寸算出，如 1256×706），
+     * 尺寸确定后再 attach，libvlc 拿不到任何可供重算的差值。
      *
      * 为什么只在竖屏启用：横屏时自动去黑边走 `SURFACE_FILL`，它要求视图大于窗口才裁得动；
      * 视图一缩成视频矩形就没有可裁的余量了。竖屏本来不做裁切（黑边在上下），两者互不干扰。
@@ -150,6 +155,12 @@ class VlcFallbackPlayer(
             (hh * fitAspect).toInt().coerceIn(1, hw) to hh
         }
     }
+
+    /**
+     * SurfaceView 的布局尺寸：直接就是视频矩形。
+     * 与渲染缓冲、setWindowSize 三者统一，libvlc 拿不到任何尺寸差。
+     */
+    private fun fitViewSize(): Pair<Int, Int> = fitRectSize()
 
     /**
      * 告诉 VLC 内核「要按这个比例铺满」。传 0 表示不启用（按原比例居中）。
@@ -282,8 +293,7 @@ class VlcFallbackPlayer(
         // 按比例定尺寸时视图尺寸跟着宿主走，宿主变了必须重排
         if (fitAspect > 0f) {
             layoutSurface()
-            // 缓冲是固定尺寸（见 applyBufferSize），宿主变了就得跟着重算，否则视图已是新矩形、
-            // 缓冲还是旧尺寸，合成器会把旧缓冲拉伸铺满 —— 又是一次看得见的形变。
+            // 缓冲尺寸跟着宿主算，宿主变了必须重算：视图、缓冲、窗口要保持同一个矩形
             applyBufferSize()
         }
         if (bufferAspect > 0f) {
@@ -298,16 +308,12 @@ class VlcFallbackPlayer(
         maybeRestartIfSizeChanged()
     }
 
-    /** 当前该交给 VLC 的窗口尺寸：拉伸模式是渲染缓冲，按比例定尺寸模式是固定缓冲，否则是视图尺寸 */
+    /** 当前该交给 VLC 的窗口尺寸：拉伸模式是渲染缓冲，竖屏档是视频矩形，否则是视图尺寸 */
     private fun targetSurfaceSize(): Pair<Int, Int> {
         if (bufferW > 0 && bufferH > 0) return bufferW to bufferH
         if (fitAspect > 0f) {
-            // 返回固定缓冲尺寸而不是视图矩形：窗口尺寸必须与缓冲严格一致。
-            // 视图（布局）只负责「显示多大」，缓冲+窗口负责「渲染多大」，两者分开之后
-            // 视图再怎么重排都不会让 libvlc 重算视口 —— 这就是那一下放大的根。
-            val (bw, bh) = fitBufferSize()
-            if (bw > 0 && bh > 0) return bw to bh
-            // 比例不可用（轨道尺寸没拿到）时才退回视图矩形
+            // 返回视频矩形：视图布局尺寸与渲染缓冲尺寸都取同一个值，
+            // 三者完全一致，视图重排不会再让 libvlc 重算视口（1.94 竖屏放大的根因）。
             return fitRectSize()
         }
         val sv = surfaceView ?: return 0 to 0
@@ -348,31 +354,16 @@ class VlcFallbackPlayer(
     }
 
     /**
-     * 竖屏「视频层 = 视频矩形」档专用的**固定渲染缓冲尺寸**：按视频比例、以 1080 为基准，
-     * 与视图尺寸完全解耦。
+     * 竖屏档的渲染缓冲尺寸：直接取视频矩形，与 SurfaceView 布局尺寸完全一致。
      *
-     * 为什么不能直接用视图尺寸（1.86/1.87 的做法）：视图尺寸受布局时机支配 —— addView 那一刻
-     * 宽高是 0，之后还可能短暂停在 MATCH_PARENT。渲染缓冲一旦跟着视图走，libvlc 就会在这几个
-     * 时刻拿到「视口比缓冲大」的组合，于是把画面按大视口渲染、超出缓冲的部分被裁掉，
-     * 屏幕上就是「整块画面放大一下、然后缩回」。
-     *
-     * 固定成 1080p 等比之后，缓冲尺寸 / 交给 libvlc 的窗口尺寸 / 它内部算出的视口
-     * 三者恒定同一个值：视频在缓冲里永远是等比满铺，不存在裁切的可能；
-     * 从缓冲到视图的那一步缩放全部交给系统合成器，是纯粹的等比变换，不会跳。
+     * 1.88 用固定 1080p 缓冲是想「与视图尺寸解耦」，但那反而制造了新的不一致：
+     * 缓冲 1920×1080、视图 1256×706。libvlc 按 1920×1080 建视口，一旦 setFixedSize
+     * 没生效、真实缓冲退回视图尺寸，视口就大于缓冲 → 内容等比放大被裁。
+     * 现在改为取同一个 [fitRectSize]，三处尺寸一个值，从源头消除重排的可能。
      */
-    private fun fitBufferSize(): Pair<Int, Int> {
-        if (fitAspect <= 0f) return 0 to 0
-        var h = 1080
-        var w = (h * fitAspect).toInt()
-        if (w > 1920) {
-            w = 1920
-            h = (w / fitAspect).toInt()
-        }
-        if (w < 64 || h < 64) return 0 to 0
-        return w to h
-    }
+    private fun fitBufferSize(): Pair<Int, Int> = fitRectSize()
 
-    /** 把缓冲尺寸交给 SurfaceView：视图尺寸不变，缓冲独立 —— 拉伸就发生在这里 */
+    /** 把缓冲尺寸交给 SurfaceView：拉伸模式下缓冲与视图不同、由合成器拉开；竖屏档两者相同 */
     private fun applyBufferSize() {
         val sv = surfaceView ?: return
         runCatching {
@@ -381,8 +372,8 @@ class VlcFallbackPlayer(
                 return@runCatching
             }
             if (fitAspect > 0f) {
-                // 固定尺寸不依赖布局：挂上去那一刻就是最终值，不存在「先按 0/整屏建一次、
-                // 之后随布局重建」的中间态。attachViews 里 libvlc 拿到的就是它。
+                // 缓冲与视图、窗口取同一个视频矩形，libvlc 拿不到可供重算的差值。
+                // 宿主还没量到尺寸时退回跟随布局，startEngine 会等到尺寸落定再起播。
                 val (w, h) = fitBufferSize()
                 if (w > 0 && h > 0) sv.holder.setFixedSize(w, h)
                 else sv.holder.setSizeFromLayout()
@@ -446,18 +437,15 @@ class VlcFallbackPlayer(
             voutWidth = w
             voutHeight = h
 
-            // 按视频比例定尺寸时，视图必须在交出窗口尺寸之前就摆成同一个矩形。
-            // beginSession 建视图那一刻宿主可能还没量到尺寸（fitRectSize 返回 0），
-            // 那次 layoutParams 只能是 MATCH_PARENT；这里补一次，否则窗口是视频矩形、
-            // 视图仍是整屏，画面会被合成器横向拉满 —— 比不改还糟。
+            // 按视频比例定尺寸时，视图、缓冲、窗口必须是同一个矩形。
+            // 1.94 的放大根因正是三者不一致：缓冲/窗口 1920×1080、视图 1256×706，
+            // libvlc 按大尺寸建视口、真实缓冲却是小尺寸 → 内容等比放大被裁。
+            // 现在三处统一取视频矩形（fitRectSize），在 attach 前等视图落位完成。
             if (fitAspect > 0f) {
                 layoutSurface()
-                // 还要等视图真的按目标矩形完成一次布局，再把窗口尺寸交出去。
-                //
-                // 视图这一层只决定「显示多大」，本不该影响渲染；但只要它还是 MATCH_PARENT
-                // 或尺寸为 0，合成器就会把固定大小的缓冲拉满整屏，照样是一帧形变。
-                // 所以这里等到位再起播（最多 500ms），而不是事后补。
-                val (rw, rh) = fitRectSize()
+                // 等视图按视频矩形落位后再交出窗口尺寸，确保 libvlc 建视口时
+                // 拿到的缓冲、窗口、视图都是同一组值（最多等 500ms）。
+                val (rw, rh) = fitViewSize()
                 val laidOut = rw > 0 && rh > 0 && sv.width == rw && sv.height == rh
                 if (!laidOut && engineWaitTries < ENGINE_WAIT_MAX) {
                     engineWaitTries++
@@ -721,9 +709,9 @@ class VlcFallbackPlayer(
                 lp.height = (hostH * factor).toInt().coerceAtLeast(1)
             }
         } else if (fitAspect > 0f) {
-            // 视图本身就是视频矩形：交给 VLC 的窗口尺寸与之相同，best-fit 等于满铺，
-            // 出画前后画面几何完全一致，不会「拉」。
-            val (w, h) = fitRectSize()
+            // 视图 / 缓冲 / 窗口统一取视频矩形：libvlc 读到的三个尺寸完全相同，
+            // 不会在出画后按另一套尺寸重算视口（那正是「内容放大一瞬间」的来源）。
+            val (w, h) = fitViewSize()
             if (w > 0 && h > 0) {
                 lp.width = w
                 lp.height = h
