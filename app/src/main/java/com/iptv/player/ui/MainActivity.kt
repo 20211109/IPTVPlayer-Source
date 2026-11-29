@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -2462,7 +2461,13 @@ class MainActivity : AppCompatActivity() {
         uiHandler.postDelayed(timeout, SWITCH_FRAME_CAPTURE_TIMEOUT_MS)
 
         try {
-            PixelCopy.request(sv, Rect(0, 0, w, h), dst, { result ->
+            // srcRect 传 null = 抓整张 surface，自动缩放到 dst。
+            // 绝不能传 Rect(0,0,sv.width,sv.height)：sv 是视图尺寸（竖屏约 1256×706），
+            // 而 surface 的实际像素可能更大（如 1920×1080）。用视图尺寸当 srcRect 只会
+            // 抓到左上角 1256×706 那一块（完整画面的 65%），再贴回全宽视图就放大了
+            // 1920/1256≈1.53 倍 —— 正是竖屏切换瞬间「画面突然放大、台标变大」的根因。
+            // 传 null 后 dst 拿到的是完整画面按比例缩到视图尺寸，贴回去 1:1，不放大。
+            PixelCopy.request(sv, null, dst, { result ->
                 if (finished) {
                     // 已经按超时走掉了，这张图没人用，回收掉
                     if (!dst.isRecycled) dst.recycle()
