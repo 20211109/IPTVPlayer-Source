@@ -2247,15 +2247,20 @@ class MainActivity : AppCompatActivity() {
     /**
      * VLC 侧的直播缓存时长，跟随用户的「直播延迟」设置。
      *
-     * 下限 4 秒：低于一个 HLS 分片就必然在每个分片边界停一下；
-     * 上限 15 秒：VLC 的 demux 缓存是整段 TS 驻留内存，再大对小盒子不划算。
-     * 用户选「自动」(0) 时用 8 秒——VLC 没有 Exo 那种按窗口自动计算的机制，
-     * 必须给个固定值，8 秒约等于一个半分片，是最稳的折中。
+     * 1.97 起把默认从 8 秒降到 2 秒：切软解时 VLC 要等缓存攒够才回调 onPrepared，
+     * 这段时间静止图盖着、画面定格 —— 正是「切换卡一下」的一大来源。8 秒在
+     * 网络快的时候也要等好几秒，2 秒首帧明显更快。
+     *
+     * 说明：libvlc 的 network-caching 是 media.addOption，只能起播时设一次，
+     * 播放中没有接口「先小后大」地恢复，所以这是个全程值，不是临时值。
+     * 下限从 4 秒放松到 1 秒：用户若手动把直播延迟调小，也能真正生效。
+     * 上限仍 15 秒：VLC 的 demux 缓存是整段 TS 驻留内存，再大对小盒子不划算。
+     * 代价：弱网下 2 秒比 8 秒更容易二次缓冲，觉得不稳可把直播延迟调大。
      */
     private fun vlcCachingMs(): Int {
         val s = playSettings.liveDelayS
-        if (s <= 0) return 8_000
-        return (s * 1000).coerceIn(4_000, 15_000)
+        if (s <= 0) return 2_000
+        return (s * 1000).coerceIn(1_000, 15_000)
     }
 
     /**
@@ -2558,7 +2563,7 @@ class MainActivity : AppCompatActivity() {
             kernelSwitchHidePending = false
             kernelSwitchHideRunnable = null
             // 这里刻意不清 kernelSwitchFrame / kernelSwitchBitmap：
-            // 因为接下来要淡出 200ms，这期间用户完全可能换台，
+            // 因为接下来要淡出 120ms，这期间用户完全可能换台，
             // clearSwitchFrame() 还得靠这两个引用把旧画面立刻摘掉。
             // 真正清空放在动画结束（fadeOutFrame 内），并核对引用没被换掉。
             val iv = kernelSwitchFrame ?: return@Runnable
@@ -3328,11 +3333,13 @@ private const val SWITCH_FRAME_HOLD_VERTICAL_MS = 2_200L
  * 1.86 取 1 秒、1.87 取 2.1 秒都是为了让遮挡替几何兜底，代价是切开后要干等一两秒；
  * 1.88 从根上修好之后压到 0.7 秒 —— Playing 事件本身就代表已经有画面了，
  * 多出来的这点只是让首帧稳定一帧再揭开。
+ * 1.97 起首帧路径已钉死几何、缓存也压到 2 秒（见 vlcCachingMs），
+ * Playing 即代表画面就绪，再等 0.7 秒就是纯定格 —— 压到 0.12 秒，只留一帧余量。
  */
-private const val SWITCH_FRAME_HOLD_VERTICAL_FIT_MS = 700L
+private const val SWITCH_FRAME_HOLD_VERTICAL_FIT_MS = 120L
 
 /** 静止图淡出时长：太长会像卡了一下，太短又能看到硬切 */
-private const val SWITCH_FRAME_FADE_MS = 200L
+private const val SWITCH_FRAME_FADE_MS = 120L
 
 /**
  * 抓「切换前最后一帧」的超时。
