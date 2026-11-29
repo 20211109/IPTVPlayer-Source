@@ -1623,8 +1623,13 @@ class MainActivity : AppCompatActivity() {
         // 设计图：返回键要回到「刚才看的那个频道」位置。记录进入播放前的焦点频道；
         // 若是从播放页直接换台（此时列表不可见），保留第一次进入时的位置不动。
         if (pageList.visibility == View.VISIBLE) channelBeforePlay = focusedChannel
-        // 换台/重新起播前，先释放可能存在的兜底内核并把 Exo 视图恢复显示
-        releaseVlcFallback()
+        // 换台/重新起播前，先释放可能存在的兜底内核并把 Exo 视图恢复显示。
+        // 全程 VLC 档例外：这一刻屏幕上出画的就是旧 VLC 的 surface，
+        // 一旦在这里销毁，从「按下换台」到「抓到最后一帧」之间就是一片黑。
+        // 所以先留着它，等 startVlcFallback 抓完帧、贴上去之后（startVlcFallbackNow 里）再销毁。
+        if (!playSettings.forceVlc) {
+            releaseVlcFallback()
+        }
         playerViewRef?.visibility = View.VISIBLE
         currentChannel = channel
         repo.setLastChannelName(channel.name)
@@ -1646,7 +1651,11 @@ class MainActivity : AppCompatActivity() {
         lastVideoH = 0
         sampledVideoAspect = 0f
         resetAutoCrop()
-        applyVideoLayout()
+        // 全程 VLC 档且旧内核还在屏幕上时，这里**不要**再下发画幅：
+        // 那会把正在显示的旧画面改一下（比如把横屏的强制比例撤回原比例），
+        // 用户先看到「画面缩回黑边」再看到换台。新实例起来时 startVlcFallbackNow
+        // 会带着 force=true 重算一遍，不依赖这一行。
+        if (!playSettings.forceVlc || fallbackPlayer == null) applyVideoLayout()
 
         if (playerManager == null) initPlayer()
 
@@ -1658,6 +1667,9 @@ class MainActivity : AppCompatActivity() {
         } catch (t: Throwable) {
             setStatus("播放启动失败：${t.message ?: t.javaClass.simpleName}", R.color.red)
             toast("播放启动失败，请重试或换一个频道")
+            // 全程 VLC 档这里刻意留着旧内核（等抓到帧再销毁），起播真的失败时必须收掉，
+            // 否则会出现「频道名换了、画面还是上一台」的错位
+            releaseVlcFallback()
             return
         }
 
@@ -2491,11 +2503,26 @@ class MainActivity : AppCompatActivity() {
      * @param codecLabel 识别到的音频编码（AC-3、MP2…），仅用于状态提示
      */
     private fun startVlcFallback(source: Source, codecLabel: String = "音频") {
-        // 全程 VLC 档不抓帧：这一档屏幕上一直出画的就是 VLC 自己的 SurfaceView，
-        // 而 Exo 的视图自始至终是隐藏的 —— 对它做 PixelCopy 只能抓到过期帧或全黑，
-        // 还要占掉一次异步往返（最坏等满 SWITCH_FRAME_CAPTURE_TIMEOUT_MS）。
-        // 这段时间就是「点开频道到出画」的净延迟，直接省掉。
         if (playSettings.forceVlc) {
+            // 全程 VLC 档：屏幕上出画的一直是 VLC 自己的 SurfaceView（Exo 的视图是隐藏的），
+            // 所以要从它身上抓最后一帧。换台时旧实例一销毁，这块 surface 立刻变黑，
+            // 而新频道从建管线到出首帧要一两秒 —— 那正是用户看到的「切台黑 2 秒」。
+            // 抓一帧贴回去，这段时间用户看到的是「上一台画面停住」，然后直接跳成新频道。
+            val sv = fallbackPlayer?.videoSurface()
+            if (sv != null) {
+                // 与自动档同样的防抢台校验：抓帧是异步的，这段时间里用户完全可能又换了一台。
+                // 不拦的话，上一台迟到的回调会拿旧地址去起 VLC，把新频道顶掉。
+                val token = ++kernelSwitchToken
+                val urlAtStart = playerManager?.playingUrl
+                captureVlcFrame(sv) { bmp ->
+                    if (token != kernelSwitchToken || playerManager?.playingUrl != urlAtStart) {
+                        bmp?.recycle()
+                        return@captureVlcFrame
+                    }
+                    startVlcFallbackNow(source, codecLabel, bmp)
+                }
+                return
+            }
             startVlcFallbackNow(source, codecLabel, null)
             return
         }
@@ -2527,13 +2554,16 @@ class MainActivity : AppCompatActivity() {
             frame?.recycle()
             return
         }
-        // 同一时间只保留一个兜底内核
+        // 同一时间只保留一个兜底内核。注意 releaseVlcFallback() 会顺手清掉静止图，
+        // 所以必须先放内核、再贴旧画面 —— 两步在同一帧里完成，用户看不到中间的黑。
         releaseVlcFallback()
         // 换内核不等于换画面：沿用主内核已经算出的黑边结论，不要清成「完整画面」，
         // 否则首帧会先按未裁切的比例出来、稍后再放大铺满（「上下拉一下」）
         resetAutoCropKeepResult()
-        // 必须在停 Exo 之前贴上去，否则中间会露出一帧黑
-        if (frame != null) showSwitchFrame(frame)
+        // 旧画面贴上去（必须在停 Exo 之前）。
+        // 全程 VLC 档的帧是「整张 surface」抓的，摆放就是铺满播放区（1:1），
+        // 不能走 Exo 那套按视图几何定位的算法（那时 Exo 视图已隐藏、几何无效）。
+        if (frame != null) showSwitchFrame(frame, fullBleed = playSettings.forceVlc)
         // 必须先停掉 Exo：硬解码器实例有限，Exo 不释放 VLC 就起不来
         pm.setSuspended(true)
         playerViewRef?.visibility = View.GONE
@@ -2772,15 +2802,88 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * 抓 VLC 自己那张 surface 的最后一帧（全程 VLC 档换台遮挡用）。
+     *
+     * 和 [captureSwitchFrame] 只差「从谁身上抓」：自动档抓的是 Exo 的播放视图，
+     * 而全程 VLC 档 Exo 的视图自始至终是隐藏的，屏幕上真正出画的是 VLC 新建的
+     * SurfaceView —— 对它做 PixelCopy 才能拿到用户眼前那一帧。
+     *
+     * 抓不到一律回调 null（老系统、DRM、surface 无效、内存不足），
+     * 调用方照旧走「没有遮挡」的老路，绝不影响播放。
+     */
+    private fun captureVlcFrame(sv: SurfaceView, onDone: (Bitmap?) -> Unit) {
+        if (pagePlayer.visibility != View.VISIBLE) return onDone(null)
+        // PixelCopy 的 SurfaceView 重载从 Android 8.0 才有，更低版本直接放弃遮挡
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return onDone(null)
+        val w = sv.width
+        val h = sv.height
+        if (w <= 0 || h <= 0) return onDone(null)
+        val valid = try {
+            sv.holder.surface.isValid
+        } catch (t: Throwable) {
+            false
+        }
+        if (!valid) return onDone(null)
+        val dst = try {
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        } catch (t: Throwable) {
+            return onDone(null)
+        }
+
+        // 同 captureSwitchFrame：只交付一次、且必须交付一次。
+        // 这里的超时给得更短（一帧的工夫就够），因为它加在「切台到出画」的最前面，
+        // 等太久等于把黑屏换成卡顿，反而不划算。
+        var finished = false
+        val timeout = Runnable {
+            if (finished) return@Runnable
+            finished = true
+            onDone(null)
+        }
+        uiHandler.postDelayed(timeout, VLC_FRAME_CAPTURE_TIMEOUT_MS)
+
+        try {
+            // srcRect 传 null = 抓整张 surface；VLC 的 surface 是铺满播放区的，
+            // 拿到的位图按 FIT_XY 贴回 pagePlayer 就是 1:1，不会放大也不会错位。
+            PixelCopy.request(sv, null, dst, { result ->
+                if (finished) {
+                    if (!dst.isRecycled) dst.recycle()
+                    return@request
+                }
+                finished = true
+                uiHandler.removeCallbacks(timeout)
+                if (result == PixelCopy.SUCCESS) {
+                    onDone(dst)
+                } else {
+                    dst.recycle()
+                    onDone(null)
+                }
+            }, uiHandler)
+        } catch (t: Throwable) {
+            finished = true
+            uiHandler.removeCallbacks(timeout)
+            if (!dst.isRecycled) dst.recycle()
+            onDone(null)
+        }
+    }
+
     /** 把抓到的旧画面贴到播放区最上层（转圈和顶部栏仍在它之上） */
-    private fun showSwitchFrame(bmp: Bitmap) {
+    private fun showSwitchFrame(bmp: Bitmap, fullBleed: Boolean = false) {
         clearSwitchFrame()
         if (pagePlayer.visibility != View.VISIBLE) {
             bmp.recycle()
             return
         }
         val iv = ImageView(this).apply {
-            layoutParams = frameLayoutParamsFor()
+            layoutParams = if (fullBleed) {
+                // 全程 VLC 档：抓的就是铺满播放区的那张 surface，按 1:1 铺满即可
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            } else {
+                frameLayoutParamsFor()
+            }
             // 抓的就是那一块区域的原始像素，必须 1:1 铺回去，留一点缩放差都会看到错位
             scaleType = ImageView.ScaleType.FIT_XY
             setImageBitmap(bmp)
@@ -3743,12 +3846,22 @@ private const val VLC_FIRST_FRAME_TIMEOUT_MS = 6_000L
 
 /**
  * 全程 VLC 档的直播缓存厚度（毫秒）。VLC 的开播要等缓存攒够，所以这个值直接
- * 决定「点开频道多久出画」：8 秒缓存 ≈ 先等一两秒，2.5 秒 ≈ 半秒内开播。
+ * 决定「点开频道多久出画」：8 秒缓存 ≈ 先等一两秒，1.5 秒 ≈ 半秒级开播。
  *
- * 取 2.5 秒：一个 HLS 分片（常见 2–6 秒）上下，够吸收一次网络抖动；再薄就容易
- * 在弱网源上一起播就卡。用户自己把「直播延迟」调大时以用户为准（那个值更稳）。
+ * 取 1.5 秒：起播只等这么厚，换来「点开就出画」；代价是弱网源更容易在播放中补缓冲
+ * （用户已明确「线路质量差的可以除外」）。用户自己把「直播延迟」调大时以用户为准，
+ * 那个值更稳、也更厚，不受这里影响。
  */
-private const val VLC_FAST_CACHING_MS = 2_500
+private const val VLC_FAST_CACHING_MS = 1_500
+
+
+/**
+ * 抓 VLC surface 最后一帧的超时。
+ *
+ * 这一抓排在「切台 → 出画」的最前面，抓不到也必须马上放行 ——
+ * 等太久等于把黑屏换成了卡顿。正常一帧的工夫（16~50ms）就回来了。
+ */
+private const val VLC_FRAME_CAPTURE_TIMEOUT_MS = 150L
 
 
 /**

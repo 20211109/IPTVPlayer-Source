@@ -1090,17 +1090,23 @@ class PlayerManager(
         // 新线路重新开始，贴边退避的冷却也一起清零
         lastEdgeNudgeMs = 0L
 
-        player.setMediaItem(mediaItem, positionMs)
-        player.prepare()
-        player.playWhenReady = true
+        // 全程 VLC 档：Exo 从头到尾不参与画面，所以这里**不再** prepare/play。
+        // 以前照常 prepare，等于每次换台都让 Exo 先把同一路流拉一遍、抢走一条连接和
+        // 一个硬解码器实例，VLC 起来得更慢（弱盒子上这几百毫秒很明显）。
+        // currentMediaItem 仍然照常记录，VLC 彻底失败时 continueWithoutAudio() 还要用它回 Exo。
+        if (!forceVlcFullSoft) {
+            player.setMediaItem(mediaItem, positionMs)
+            player.prepare()
+            player.playWhenReady = true
 
-        // 每次切源都重新布防起播看门狗（关键修复）：
-        // 旧实现只在 MainActivity.openChannel 布防一次，播放器内部换线后没有兜底，
-        // 新线路若始终不出画面就会一直黑屏，自动换源表现为「只换一次就停住」。
-        mainHandler.removeCallbacks(startWatchdogRunnable)
-        mainHandler.postDelayed(startWatchdogRunnable, START_TIMEOUT_MS)
-        // 切源后按当前策略设置音频轨（「仅视频」或已触发音频兼容回退时关闭）
-        applyAudioEnabled(!videoOnlyRequested && !audioCompatApplied)
+            // 每次切源都重新布防起播看门狗（关键修复）：
+            // 旧实现只在 MainActivity.openChannel 布防一次，播放器内部换线后没有兜底，
+            // 新线路若始终不出画面就会一直黑屏，自动换源表现为「只换一次就停住」。
+            mainHandler.removeCallbacks(startWatchdogRunnable)
+            mainHandler.postDelayed(startWatchdogRunnable, START_TIMEOUT_MS)
+            // 切源后按当前策略设置音频轨（「仅视频」或已触发音频兼容回退时关闭）
+            applyAudioEnabled(!videoOnlyRequested && !audioCompatApplied)
+        }
 
         channel.selectedIndex = index
         onSourceChanged?.invoke(source, index, channel.sources.size)
