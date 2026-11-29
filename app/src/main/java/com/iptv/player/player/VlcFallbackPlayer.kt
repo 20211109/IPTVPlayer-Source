@@ -316,6 +316,16 @@ class VlcFallbackPlayer(
     private var firstFrameReported = false
 
     /**
+     * 本轮换台在**内核里**花了多久（setMedia 下发 → 首帧确认）。
+     *
+     * 界面把这个数和「按下 → 出画」的总耗时一起显示，两者之差就是界面侧的开销
+     * （抓帧、贴图、停 Exo）。只用于状态栏诊断，不参与任何逻辑判断。
+     */
+    var lastSwitchKernelMs = 0L
+        private set
+    private var switchKernelStartAt = 0L
+
+    /**
      * 本代会话是否**复用了上一台的 vout**（换台只换 media，见 [switchMedia]）。
      *
      * 复用时 vout 一直存在，VLC 通常不会再发一次 Vout 事件；若仍死等 voutSeen，
@@ -323,6 +333,15 @@ class VlcFallbackPlayer(
      * 比黑屏还糟。所以这一档改用「Playing + voutCount>0」作为出画判据。
      */
     private var voutReused = false
+
+    /**
+     * 换台时「暂时不下发画面缩放」的标记：真的出现新 vout 时补一次。
+     *
+     * 复用 vout 换台时重发缩放/比例会让视口无谓重排一次（竖屏里表现为「上下拉一下」），
+     * 所以那条路径一律不发；但 VLC 有时会自己重建渲染输出，新 vout 是白纸一张，
+     * 该给的比例还得给 —— 这个标记就是那次补发的凭据。
+     */
+    private var reapplyLayoutOnNewVout = false
 
     /**
      * 「首帧出画」的判定：Playing 到了（轨已解出）+ vout 已建立（有渲染目标），
@@ -342,6 +361,11 @@ class VlcFallbackPlayer(
             voutSeen = true
         }
         firstFrameReported = true
+        if (switchKernelStartAt > 0L) {
+            lastSwitchKernelMs =
+                (android.os.SystemClock.elapsedRealtime() - switchKernelStartAt).coerceAtLeast(0L)
+            switchKernelStartAt = 0L
+        }
         // 复用 vout 的换台不需要那么长的稳定期：vout 一直活着、上一帧还在，
         // Playing 之后新首帧几乎立刻就到，再压 260ms 纯属让用户多看一会儿定格。
         // 重建路径（vout 刚建）保持原值，那里确实要等一帧真正画上去。
@@ -382,6 +406,9 @@ class VlcFallbackPlayer(
         released = false
         currentUrl = url
         lastRestartAt = 0L
+        // 重建路径也要记内核耗时，否则状态栏会显示上一轮（复用）留下的旧数字
+        switchKernelStartAt = android.os.SystemClock.elapsedRealtime()
+        lastSwitchKernelMs = 0L
         // 新频道 = 新的卡死计数，别把上一条流的账算到这条头上
         hardRestarts = 0
         // 全软解模式下起播就走软解；否则按默认（硬解优先，卡死再降级）
@@ -450,6 +477,8 @@ class VlcFallbackPlayer(
             fail(ERR_INIT)
             return
         }
+        switchKernelStartAt = android.os.SystemClock.elapsedRealtime()
+        lastSwitchKernelMs = 0L
         currentUrl = url
         lastRestartAt = 0L
         // 新频道 = 新的卡死计数；硬解策略回到本档默认（上一条流降级过软解不算到这条头上）
@@ -473,8 +502,14 @@ class VlcFallbackPlayer(
             val media = buildLiveMedia(vlc, url)
             mp.setMedia(media)
             media.release()
-            applyScaleTypeAsync()
-            applyDisplayAspect()
+            // 这里**不再**重发 setVideoScale / setAspectRatio。
+            //
+            // 复用 vout 时这两个参数本来就挂在那个 vout 上，换 media 不会把它们清掉；
+            // 而重发一次会让 libvlc 把视口重算一遍 —— 竖屏窗口（约 0.46）里放一条 16:9
+            // 的画面，重算的瞬间会被拉满整屏再缩回来，真机看到的就是「屏幕上下拉一下」。
+            // 只有 vout 真的被重建（VLC 自己重开渲染输出）时才需要重新下发，那个时机在
+            // Vout 事件里（见 reapplyLayoutOnNewVout）。
+            reapplyLayoutOnNewVout = true
             mp.play()
             // 兜一道「晚到的出画确认」：复用 vout 时事件序列跟首次起播不完全一样，
             // 不能只靠事件把揭图拖到界面的 6 秒兜底。
@@ -744,6 +779,12 @@ class VlcFallbackPlayer(
                                 // vout 一建立就补一次显示比例：此时下发最容易生效，
                                 // 首帧画上去就已经是铺满的几何，界面揭图时看不到任何跳变。
                                 applyDisplayAspect()
+                                // 换台时故意没发缩放（见 reapplyLayoutOnNewVout）：
+                                // 如果 VLC 真把渲染输出重建了，这里补上，否则新 vout 会停在默认值
+                                if (reapplyLayoutOnNewVout) {
+                                    reapplyLayoutOnNewVout = false
+                                    applyScaleTypeAsync()
+                                }
                                 maybeReportFirstFrame(g)
                             }
                         }

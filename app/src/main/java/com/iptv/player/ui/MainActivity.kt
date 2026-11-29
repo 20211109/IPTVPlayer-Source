@@ -1806,10 +1806,19 @@ class MainActivity : AppCompatActivity() {
         if (!playSettings.forceVlc) return ""
         val start = switchStartedAt
         if (start <= 0L) return ""
+        fun fmt(v: Long): String =
+            if (v < 1_000) "${v}ms" else String.format(java.util.Locale.US, "%.1fs", v / 1000f)
         val ms = (android.os.SystemClock.elapsedRealtime() - start).coerceAtLeast(0L)
-        val t = if (ms < 1_000) "${ms}ms" else String.format(java.util.Locale.US, "%.1fs", ms / 1000f)
         val mode = switchModeLabel
-        return if (mode.isEmpty()) " · 切台 $t" else " · 切台 $t（$mode）"
+        // 内核耗时与总耗时之差 = 界面侧（抓帧、贴图、停 Exo）的开销。
+        // 复用路径已经不再抓帧贴图，这个差值正常应该只有几十毫秒。
+        val kernel = fallbackPlayer?.lastSwitchKernelMs ?: 0L
+        val detail = when {
+            mode.isEmpty() -> ""
+            kernel > 0L -> "（$mode·内核${fmt(kernel)}）"
+            else -> "（$mode）"
+        }
+        return " · 切台 ${fmt(ms)}$detail"
     }
 
     /** 撤掉「慢换台才弹转圈」的延迟任务（不改可见性） */
@@ -2673,9 +2682,14 @@ class MainActivity : AppCompatActivity() {
         val s = playSettings.liveDelayS
         if (s > 0) return (s * 1000).coerceIn(4_000, 15_000)
         // 全程 VLC 档：VLC 的开播等待 ≈ 缓存厚度（要先攒够这么多数据才开播），
-        // 8 秒缓存等于每次点开频道先干等一两秒。这一档用户要的是「点开就出画」，
-        // 用 2.5 秒换秒开；线路差的自然会在播放中缓冲，那也是「线路质量差的除外」。
-        if (playSettings.forceVlc) return VLC_FAST_CACHING_MS
+        // 8 秒缓存等于每次点开频道先干等一两秒。这一档用户要的是「点开就出画」。
+        if (playSettings.forceVlc) {
+            // 手机追「点开就出画」：0.7 秒缓冲 ≈ 半秒内开播（WiFi/4G 带宽够，分片来得快）。
+            // 小米盒子4 追「播放中不卡」：它只有 2.4G WiFi + 2GB 内存，0.7 秒缓冲太薄，
+            // 分片边界容易空一次；换台省下的几百毫秒，不值得换来播放中顿一下。
+            // 所以按设备分开，一个包通用。
+            return if (isTvUi()) VLC_BOX_CACHING_MS else VLC_FAST_CACHING_MS
+        }
         return 8_000
     }
 
@@ -2696,30 +2710,15 @@ class MainActivity : AppCompatActivity() {
                 // 状态栏标注这一轮走的是「复用」：复用正常几百毫秒，看到这个字样就不用怀疑
                 // 「是不是又在重建内核」（重建会显示「重建」，2~5 秒）
                 switchModeLabel = "复用"
-                // 上一张静止图还盖着屏幕（只有连按才会出现这种情况）：直接沿用它，不再抓新的。
+                // 复用路径**不抓帧、不贴图**。
                 //
-                // 这时 vout 里刚被上一次 setMedia 清过，抓到的很可能就是黑帧 ——
-                // 贴上去等于把「上一台的定格」换成「黑一下」，比不抓更糟；
-                // 顺带也省掉一整屏位图（1080p 约 8MB）的分配，连按不再掉帧。
-                if (kernelSwitchFrame != null) {
-                    switchVlcInPlace(source, codecLabel, null)
-                    return
-                }
-                // 旧画面还是要抓一帧：复用后 vout 里一般还留着上一台的最后一帧，
-                // 但个别机型换 media 会清成黑底 —— 盖一层图最稳，出首帧时自动淡出。
-                val sv = fb.videoSurface()
-                if (sv != null) {
-                    val token = ++kernelSwitchToken
-                    val urlAtStart = playerManager?.playingUrl
-                    captureVlcFrame(sv) { bmp ->
-                        if (token != kernelSwitchToken || playerManager?.playingUrl != urlAtStart) {
-                            bmp?.recycle()
-                            return@captureVlcFrame
-                        }
-                        switchVlcInPlace(source, codecLabel, bmp)
-                    }
-                    return
-                }
+                // 这一档 vout 一直活着，SurfaceView 里本来就留着上一台的最后一帧，
+                // 新首帧到达时直接被覆盖 —— 天然没有黑屏，本来就不需要遮挡。
+                // 以前每次都抓一张整屏位图（1080p 约 8MB）贴上去再淡出 200ms，
+                // 等于每次换台都要「分配 8MB → PixelCopy → 加一个盖满屏幕的 View →
+                // 跑一段动画 → 回收」，这三步全在主线程/GPU 上，换台手感就是被它拖垮的。
+                // 盖上去的那张图还会把「上一台的定格」变成「整屏铺满的定格」，
+                // 淡出时再缩回 16:9 的真实画面 —— 用户看到的就是「屏幕上下拉一下」。
                 switchVlcInPlace(source, codecLabel, null)
                 return
             }
@@ -2782,6 +2781,8 @@ class MainActivity : AppCompatActivity() {
         if (pm == null || fb == null || !fb.canSwitchInPlace()) {
             // 抓帧那一小会儿里内核被释放了，或者窗口尺寸变了：走全新建
             frame?.recycle()
+            // 状态栏要如实标成「重建」，否则耗时里那 2~5 秒会被误读成复用变慢
+            switchModeLabel = "重建"
             startVlcFallbackNow(source, codecLabel, null)
             return
         }
@@ -2877,6 +2878,7 @@ class MainActivity : AppCompatActivity() {
 
         if (!fb.switchMedia(source.url)) {
             // 从「判断可复用」到「真正切换」之间状态变了：退回全新建
+            switchModeLabel = "重建"
             startVlcFallbackNow(source, codecLabel, null)
             return
         }
@@ -4260,13 +4262,21 @@ private const val VLC_REUSE_START_TIMEOUT_MS = 8_000L
 
 /**
  * 全程 VLC 档的直播缓存厚度（毫秒）。VLC 的开播要等缓存攒够，所以这个值直接
- * 决定「点开频道多久出画」：8 秒缓存 ≈ 先等一两秒，1.2 秒 ≈ 半秒级开播。
+ * 决定「点开频道多久出画」：8 秒缓存 ≈ 先等一两秒，0.6 秒 ≈ 半秒内开播。
  *
- * 取 1.2 秒：起播只等这么厚，换来「点开就出画」；代价是弱网源更容易在播放中补缓冲
+ * 取 0.6 秒：起播只等这么厚，换来「点开就出画」；代价是弱网源更容易在播放中补缓冲
  * （用户已明确「线路质量差的可以除外」）。用户自己把「直播延迟」调大时以用户为准，
  * 那个值更稳、也更厚，不受这里影响。
  */
-private const val VLC_FAST_CACHING_MS = 1_200
+private const val VLC_FAST_CACHING_MS = 700
+
+/**
+ * 电视盒子上用的直播缓存厚度（毫秒）。
+ *
+ * 小米盒子4 只有 2.4G WiFi、2GB 内存，0.7 秒的缓冲在分片边界容易空一次（画面顿一下）；
+ * 这台机器上「播放中不卡」比「换台快 0.5 秒」重要得多，所以维持 1.2 秒。
+ */
+private const val VLC_BOX_CACHING_MS = 1_200
 
 
 /**
