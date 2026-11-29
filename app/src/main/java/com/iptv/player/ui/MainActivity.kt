@@ -2626,6 +2626,15 @@ class MainActivity : AppCompatActivity() {
             // 这是「换台秒播」唯一有量级收益的做法，其余都只是零头。
             val fb = fallbackPlayer
             if (fb != null && fb.canSwitchInPlace()) {
+                // 上一张静止图还盖着屏幕（只有连按才会出现这种情况）：直接沿用它，不再抓新的。
+                //
+                // 这时 vout 里刚被上一次 setMedia 清过，抓到的很可能就是黑帧 ——
+                // 贴上去等于把「上一台的定格」换成「黑一下」，比不抓更糟；
+                // 顺带也省掉一整屏位图（1080p 约 8MB）的分配，连按不再掉帧。
+                if (kernelSwitchFrame != null) {
+                    switchVlcInPlace(source, codecLabel, null)
+                    return
+                }
                 // 旧画面还是要抓一帧：复用后 vout 里一般还留着上一台的最后一帧，
                 // 但个别机型换 media 会清成黑底 —— 盖一层图最稳，出首帧时自动淡出。
                 val sv = fb.videoSurface()
