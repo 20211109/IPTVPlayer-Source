@@ -243,6 +243,19 @@ class MainActivity : AppCompatActivity() {
     private var kernelSwitchHideRunnable: Runnable? = null
 
     /**
+     * 全程 VLC 档本次起播是否已拿到真实视频尺寸、并按它下发过几何。
+     *
+     * 竖屏下 [applyAspectCrop] 会被「只按横屏算」的闸直接跳过，几何（setFitAspect）
+     * 拿不到真实比例，于是 vout 先按整屏画、再缩回 —— 用户看到「占满竖屏又恢复」。
+     * 只有全程 VLC 档需要它：自动档的几何由 Exo 上报，行为必须与 1.96 完全一致。
+     */
+    private var vlcGeometryReady = false
+    /** 全程 VLC 档本次起播是否已到过 Playing（onPrepared） */
+    private var vlcPrepared = false
+    /** 全程 VLC 档：几何迟迟不来的兜底揭图任务 */
+    private var vlcGeometryTimeoutRunnable: Runnable? = null
+
+    /**
      * 自动去黑边当前生效的方式（运行时状态，不落盘；换台/换源都重新判断）。
      *
      * 1.60 起不再用「放大到 xx%」这种中间量：一是百分比在 SurfaceView 上不可靠，
@@ -2357,6 +2370,11 @@ class MainActivity : AppCompatActivity() {
             setStatus("$currentLineLabel · 音频编码不支持，已无声播放", R.color.yellow)
         }
 
+        // 全程 VLC 档：每条线路重新等「真实几何就绪」再揭图。
+        // 自动档保持原行为（这两个字段只在全 VLC 路径被读）。
+        vlcGeometryReady = false
+        vlcPrepared = false
+
         val fallback = VlcFallbackPlayer(
             this,
             videoHost,
@@ -2376,12 +2394,18 @@ class MainActivity : AppCompatActivity() {
                 // 全程 VLC 标记自带软/硬解字样，普通 MP2 场景才需要补「软解」。
                 val decodeDesc = if (codecLabel == "全软解" || codecLabel == "全硬解") audioDesc else "${audioDesc}软解"
                 setStatus("$currentLineLabel · 播放中（$decodeDesc）", R.color.green)
-                // 首帧已经出来了，但先别急着揭掉那张静止图：setVideoScale 是异步下发，
-                // Playing 后 400ms / 1200ms 还有重试，画幅可能在这期间才真正生效。
-                // 多盖这一会儿，就把「画面上下拉一下」藏在了静止画面后面。
-                hideSwitchFrame(switchFrameHoldMs())
                 // 软解路径出画更慢，多等一会儿再采样黑边
                 scheduleAutoCrop(3_500L)
+                if (!playSettings.forceVlc) {
+                    // 自动档（1.96 行为）：原样按固定时长揭图，一行不改
+                    hideSwitchFrame(switchFrameHoldMs())
+                } else {
+                    // 全程 VLC 档：Playing 只说明「有音视频轨」，不代表几何已定。
+                    // 静止图这里不揭，等 onVideoSize 上报真实尺寸、几何真正下发后再揭，
+                    // 把硬解慢首帧和 vout 重排整段盖住。先排一道兜底，防止尺寸永远不来。
+                    vlcPrepared = true
+                    scheduleVlcRevealTimeout()
+                }
             },
             onFailed = { reason -> giveUp(reason) },
             // 横竖屏切换 / 画面比例变化时 VLC 要按新尺寸重建视频输出：
@@ -2392,7 +2416,11 @@ class MainActivity : AppCompatActivity() {
                     setStatus("$currentLineLabel · 画面重排中…", R.color.yellow)
                     // 重建期间 VLC 的画面会短暂消失/错位。静止图还在的话就继续盖着并重新计时，
                     // 否则用户会先看到「往右一拉」、再看到「上下缩一下」。
-                    extendSwitchFrameHold(switchFrameHoldMs())
+                    // 全程 VLC 档几何是按上报尺寸现算的，重建更慢，多盖一段。
+                    extendSwitchFrameHold(
+                        if (playSettings.forceVlc) SWITCH_FRAME_HOLD_FULL_VLC_MS else switchFrameHoldMs()
+                    )
+                    if (playSettings.forceVlc) vlcGeometryReady = false
                 }
             },
             // 与 Exo 侧的「直播延迟」同量级：用户把这个值调大后，两条内核都要跟着变厚，
@@ -2406,7 +2434,31 @@ class MainActivity : AppCompatActivity() {
                     if (vw > 0 && vh > 0) {
                         lastVideoW = vw
                         lastVideoH = vh
-                        applyAspectCrop()
+                        if (playSettings.forceVlc) {
+                            // 全程 VLC 档的关键修复：
+                            // applyAspectCrop 在竖屏下会被「只按横屏算」的闸直接跳过，
+                            // 导致 setFitAspect 永远拿不到真实比例 —— 于是 vout 先按整屏画、
+                            // 再缩回，就是用户说的「占满竖屏又恢复」；横屏 4:3 也因为拿不到
+                            // 比例而判不出该裁切，留着左右黑边。
+                            // 这里显式确认一次几何：横屏走 cropMode 判定、竖屏把真实比例
+                            // 交给 setFitAspect，两者都会落到 applyVideoLayout() 真正下发。
+                            applyAspectCrop(silent = true, force = true)
+                            applyVideoLayout()
+                            vlcGeometryReady = true
+                            // 几何已按真实尺寸下发。此时才允许揭图：撤掉兜底，并把静止图
+                            // 重新盖住一段完整时长（setFitAspect 变化会让 vout 重建，
+                            // 重建前后的偏一下、缩一下都藏在图后面），到点直接揭成最终画面。
+                            // 注意：这里一步到位，不再另调 hideSwitchFrame，避免两个揭图
+                            // 任务用不同时长互相覆盖。
+                            vlcGeometryTimeoutRunnable?.let { uiHandler.removeCallbacks(it) }
+                            vlcGeometryTimeoutRunnable = null
+                            if (vlcPrepared && kernelSwitchFrame != null) {
+                                extendSwitchFrameHold(SWITCH_FRAME_HOLD_FULL_VLC_MS)
+                            }
+                        } else {
+                            // 自动档（1.96 行为）：原样，只刷新去黑边决策
+                            applyAspectCrop()
+                        }
                     }
                 }
             }
@@ -2433,6 +2485,10 @@ class MainActivity : AppCompatActivity() {
     private fun releaseVlcFallback() {
         fallbackTimeoutRunnable?.let { uiHandler.removeCallbacks(it) }
         fallbackTimeoutRunnable = null
+        vlcGeometryTimeoutRunnable?.let { uiHandler.removeCallbacks(it) }
+        vlcGeometryTimeoutRunnable = null
+        vlcGeometryReady = false
+        vlcPrepared = false
         fallbackPlayer?.release()
         fallbackPlayer = null
         // 内核都放掉了，那张静止图留着就是冻住的画面，必须一起收掉
@@ -2605,6 +2661,28 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
+     * 全程 VLC 档：Playing 到达后先排一道兜底超时。
+     *
+     * 个别频道 currentVideoTrack 一直拿不到宽高，onVideoSize 永远不来，静止图不能
+     * 一直盖着 —— 到点强制揭图。几何正常上报时，onVideoSize 回调会撤掉它。
+     * 自动档不调用，行为与 1.96 一致。
+     */
+    private fun scheduleVlcRevealTimeout() {
+        if (!playSettings.forceVlc) return
+        vlcGeometryTimeoutRunnable?.let { uiHandler.removeCallbacks(it) }
+        val timeout = Runnable {
+            vlcGeometryTimeoutRunnable = null
+            if (!isFinishing && !isDestroyed && kernelSwitchFrame != null &&
+                pagePlayer.visibility == View.VISIBLE
+            ) {
+                hideSwitchFrame(SWITCH_FRAME_HOLD_FULL_VLC_MS)
+            }
+        }
+        vlcGeometryTimeoutRunnable = timeout
+        uiHandler.postDelayed(timeout, VLC_GEOMETRY_WAIT_TIMEOUT_MS)
+    }
+
+    /**
      * 静止图该盖多久。
      *
      * 横屏：等 setVideoScale 的重试（400/1200ms）落定即可。
@@ -2667,6 +2745,9 @@ class MainActivity : AppCompatActivity() {
         kernelSwitchHideRunnable?.let { uiHandler.removeCallbacks(it) }
         kernelSwitchHideRunnable = null
         kernelSwitchHidePending = false
+        // 全程 VLC 档的几何门控任务同理：切台后旧的揭图任务不能落到新画面上
+        vlcGeometryTimeoutRunnable?.let { uiHandler.removeCallbacks(it) }
+        vlcGeometryTimeoutRunnable = null
         val iv = kernelSwitchFrame ?: return
         kernelSwitchFrame = null
         val bmp = kernelSwitchBitmap
@@ -3380,6 +3461,23 @@ private const val SWITCH_FRAME_HOLD_VERTICAL_MS = 2_200L
  * 多出来的这点只是让首帧稳定一帧再揭开。
  */
 private const val SWITCH_FRAME_HOLD_VERTICAL_FIT_MS = 700L
+
+/**
+ * 全程 VLC 档几何重排时的遮挡时长。
+ *
+ * 这一档的几何是按 VLC 上报的真实尺寸现算的：上报后 setFitAspect / setAutoFill
+ * 变化会让 vout 重建一次（0.5–1.5 秒），重建前后画面会偏一下、缩一下。
+ * 静止图要把整段盖住，所以比自动档（1300ms）长一截。
+ */
+private const val SWITCH_FRAME_HOLD_FULL_VLC_MS = 2_000L
+
+/**
+ * 全程 VLC 档：等真实几何就绪的兜底上限。
+ *
+ * 个别频道 currentVideoTrack 一直拿不到宽高，报告永远不来。到点无论如何揭图，
+ * 不能让用户对着一张静止图一直等 —— 宁可这一种留点黑边，也不能卡住不揭。
+ */
+private const val VLC_GEOMETRY_WAIT_TIMEOUT_MS = 2_600L
 
 /** 静止图淡出时长：太长会像卡了一下，太短又能看到硬切 */
 private const val SWITCH_FRAME_FADE_MS = 200L
