@@ -429,10 +429,22 @@ class VlcFallbackPlayer(
      */
     fun switchMedia(url: String): Boolean {
         if (!canSwitchInPlace()) return false
-        val mp = player ?: return false
+        // 真正的 setMedia / play 一律交给 voutThread。
+        //
+        // libvlc 的 setMedia 会**同步**停掉上一条输入，上一条还在 opening 时再调一次，
+        // 调用线程就会卡在那把内部锁上。放在主线程的后果就是用户说的
+        // 「按快几下卡住，然后闪退」—— 那是 ANR，不是解码问题。
+        submitVout { runSwitchOnWorker(url) }
+        return true
+    }
+
+    /** [switchMedia] 的实际执行体：只在 voutThread 上跑，所有 libvlc 调用都在这里 */
+    private fun runSwitchOnWorker(url: String) {
+        if (released) return
+        val mp = player ?: return
         val vlc = VlcCore.obtain(context) ?: run {
             fail(ERR_INIT)
-            return true
+            return
         }
         currentUrl = url
         lastRestartAt = 0L
@@ -468,7 +480,6 @@ class VlcFallbackPlayer(
         } catch (t: Throwable) {
             fail("$ERR_INIT_PREFIX：${t.message ?: t.javaClass.simpleName}")
         }
-        return true
     }
 
     /** 暂停/继续；返回切换后的状态（true = 正在播放） */
