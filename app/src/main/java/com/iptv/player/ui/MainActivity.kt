@@ -1993,6 +1993,11 @@ class MainActivity : AppCompatActivity() {
      *  - d > 1.40：裁起来就肉疼了（手机看 4:3 要裁掉 39% 高度），宁可居中留黑边，
      *    画质完整、不变形 —— 这就是「要么黑边、要么显示不全」的解：不裁，也不放大。
      *  - d < 0.98：画面比屏幕宽（宽银幕），黑边在上下，裁切会切掉左右内容，不动。
+     *
+     * **全程 VLC 档例外（用户明确要求「一律拉满」）**：这一档铺满靠的是「强制显示比例 DAR」，
+     * 只把每一行像素横向拉宽、纵向一个像素不动，不裁掉任何内容，所以 d 再大也不存在
+     * 「裁掉 39% 高度」的问题 —— 4:3 老源也照样拉满，代价只是横向变形。
+     * 自动档（1.96 行为）仍然守 d ≤ 1.40 这道闸，不受影响。
      */
     private fun decideCrop(d: Float): CropMode {
         if (!playSettings.autoCrop) return CropMode.NONE
@@ -2003,6 +2008,11 @@ class MainActivity : AppCompatActivity() {
             1 -> return if (kotlin.math.abs(d - 1f) > 0.02f) CropMode.CROP else CropMode.NONE
             2 -> return CropMode.NONE
             3 -> return if (d > 1.02f) CropMode.STRETCH else CropMode.NONE
+        }
+        // 全程 VLC 档：只要有左右黑边就拉满，不再设「黑边太多就算了」的上限。
+        // 用 STRETCH 而不是 CROP 是语义上的事：这一档不裁切，只横向拉伸。
+        if (playSettings.forceVlc) {
+            return if (d > 1.02f) CropMode.STRETCH else CropMode.NONE
         }
         return when {
             d in 0.98f..1.02f -> CropMode.NONE     // 已经严丝合缝
