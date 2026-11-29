@@ -344,6 +344,17 @@ class VlcFallbackPlayer(
     private var reapplyLayoutOnNewVout = false
 
     /**
+     * 「只播最后按的那一台」的请求槽。
+     *
+     * 连按换台时主线程只做一件事：把地址写进这里；真正干活的是 voutThread 上一次
+     * [drainSwitchRequests]。写着写着被覆盖掉的地址就是「中间按过的那些台」，直接丢 ——
+     * 用户不会想停在中间那一台，盒子也不会因为十次 setMedia 把解码器拆装十遍而卡死。
+     */
+    private val pendingSwitchUrl = java.util.concurrent.atomic.AtomicReference<String?>(null)
+    /** 已有一个「清空请求槽」的任务排在 voutThread 上：有它就不再重复排 */
+    private val switchDrainQueued = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
      * 「首帧出画」的判定：Playing 到了（轨已解出）+ vout 已建立（有渲染目标），
      * 再等 [FIRST_FRAME_SETTLE_MS] 让首帧真正画上去，才通知界面揭静止图。
      *
@@ -465,8 +476,37 @@ class VlcFallbackPlayer(
         // libvlc 的 setMedia 会**同步**停掉上一条输入，上一条还在 opening 时再调一次，
         // 调用线程就会卡在那把内部锁上。放在主线程的后果就是用户说的
         // 「按快几下卡住，然后闪退」—— 那是 ANR，不是解码问题。
-        submitVout { runSwitchOnWorker(url) }
+        //
+        // 而且请求要**折叠**：见 pendingSwitchUrl。盒子上连按十下如果排十次 setMedia，
+        // 就是十次「停解码器 → 重开 → 再停」，native 层被反复拆装，最后照样卡死闪退。
+        // 这里只保留「最后按的那一台」，中间的地址直接被覆盖掉，任务数量不再随按键增长。
+        pendingSwitchUrl.set(url)
+        if (switchDrainQueued.compareAndSet(false, true)) {
+            submitVout { drainSwitchRequests() }
+        }
         return true
+    }
+
+    /**
+     * 串行地把 [pendingSwitchUrl] 里的**最新**地址发出去，中间被覆盖的地址自动丢弃。
+     *
+     * 只在 voutThread 上执行。循环是必须的：一次 setMedia 期间用户又按了三下，
+     * 那三下已经折叠成一个地址，循环里紧接着发一次就够 —— 不能让它们各自排队。
+     */
+    private fun drainSwitchRequests() {
+        try {
+            while (true) {
+                val next = pendingSwitchUrl.getAndSet(null) ?: break
+                if (released || player == null) break
+                runSwitchOnWorker(next)
+            }
+        } finally {
+            switchDrainQueued.set(false)
+        }
+        // 收尾竞态：清空之后、放开标记之前又进来一个请求，那时它没排上任务，这里补一次
+        if (pendingSwitchUrl.get() != null && switchDrainQueued.compareAndSet(false, true)) {
+            submitVout { drainSwitchRequests() }
+        }
     }
 
     /** [switchMedia] 的实际执行体：只在 voutThread 上跑，所有 libvlc 调用都在这里 */
