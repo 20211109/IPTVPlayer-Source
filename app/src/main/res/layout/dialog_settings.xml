@@ -147,7 +147,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             android:buttonTint="@color/brand_cyan"
-            android:text="自动去黑边（比例不符时裁切铺满）"
+            android:text="自动去黑边（比例不符时铺满整屏）"
             android:textColor="@color/text_primary"
             android:textSize="13sp" />
 
@@ -173,7 +173,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="「自动」按设备屏幕形状算，主内核和软解内核用的是同一套规则：屏幕与画面比例差在 1.4 倍以内（手机横屏看 16:9 ≈1.22、电视看 4:3 ≈1.33），就裁掉一点点边缘铺满，黑边消失、画面几乎看不出被裁；差得太多（手机看 4:3 ≈1.63，要裁掉近四成高度），就保持原比例居中，宁可有黑边也不切画面。上下黑边的宽银幕片源不动。想自己定：一律裁切 / 保留原比例 / 一律拉伸。选裁切/拉伸/自定义缩放时，本项不生效。"
+            android:text="「自动」按设备屏幕形状算，主内核和软解内核用的是同一套规则。自动档（原来是 1.96 行为）：屏幕与画面比例差在 1.4 倍以内（手机横屏看 16:9 ≈1.22、电视看 4:3 ≈1.33）就裁掉一点点边缘铺满；差得太多（手机看 4:3 ≈1.63）就保持原比例居中。全程 VLC 档不设这个上限：横屏只要有左右黑边就一律横向拉满——只把画面拉宽、不裁掉任何内容，代价是画面会变形（4:3 拉 1.6 倍左右）。上下黑边的宽银幕片源不动。想自己定：一律裁切 / 保留原比例 / 一律拉伸。选裁切/拉伸/自定义缩放时，本项不生效。"
             android:textSize="11sp"
             android:textColor="@color/text_secondary" />
 
@@ -272,7 +272,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="自动=1.96 原行为（Exo 秒出画，仅 MP2 等切 VLC）；全软解=所有频道 VLC、视频音频全软解，绕开硬解花屏但弱 CPU 会卡；全硬解=所有频道 VLC、视频硬解音频软解，适合软解卡但硬解正常的盒子。后两档点开都要等 1~2 秒。保存后自动重新加载当前频道。"
+            android:text="自动=1.96 原行为（Exo 秒出画，仅 MP2 等切 VLC）；全软解=所有频道 VLC、视频音频全软解，绕开硬解花屏但弱 CPU 会卡；全硬解=所有频道 VLC、视频硬解音频软解，适合软解卡但硬解正常的盒子。后两档点开需要等 VLC 起播（约 1 秒，已把缓存压薄换秒开）；再想让起播更快可把「直播延迟」调小，但弱网源会更容易卡。保存后自动重新加载当前频道。"
             android:textSize="11sp"
             android:textColor="@color/text_secondary" />
 

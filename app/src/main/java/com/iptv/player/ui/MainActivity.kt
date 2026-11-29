@@ -271,19 +271,11 @@ class MainActivity : AppCompatActivity() {
     private val autoCropRunnable = Runnable { detectBlackBars() }
 
     /**
-     * 首帧已经出画，但画幅还没定稿：正在等采样结论，所以先压着不揭静止图。
-     *
-     * 横屏 + 全程 VLC 档时「画幅何时定稿」和「首帧何时出画」是两件事：出画只要几百毫秒，
-     * 而视频比例要么等轨道上报、要么靠像素采样，往往要一两秒。若出画就揭图，用户会先看到
-     * 「原比例 + 左右黑边」，之后才被铺满 —— 这就是「上下拉一下」和「又铺满」的来源。
-     */
-    private var awaitingCropReveal = false
-
-    /**
      * 允许「一次采样命中就生效」（不等连续两次一致）。
      *
-     * 只给出画后的第一次采样用：那时画面已经稳定，不需要再花 1.3 秒做二次确认；
-     * 首帧出画就采样、一采就定稿，用户才不会盯着静止图等太久。
+     * 只给出画后的第一次采样用：那时画面已经稳定，不需要再花 1.3 秒做二次确认。
+     * 1.108 起全程 VLC 档不再采样定画幅（DAR 直接按窗口比例下发），这个标记只剩自动档在用，
+     * 保持恒为 false 即可，先留着不动它的判定链。
      */
     private var autoCropTrustOnce = false
 
@@ -2087,9 +2079,21 @@ class MainActivity : AppCompatActivity() {
                 //     best-fit 进窗口就是整块窗口：横向拉伸、纵向一个像素不动、内容不裁。
                 //
                 // 结论：这一档只下发 DAR，绝不碰渲染缓冲（缓冲必须保持「无」）。
+                //
+                // 而且**不做任何「先看采样再决定」的等待**：那是 v1.106 的做法，
+                // 出画时先按原比例露出左右黑边，半秒后才被拉满 —— 用户看到的就是
+                // 「先有黑边，然后一下铺满」。横屏这一档现在直接假定「要铺满」：
+                //   · 画面比窗口窄（16:9 / 4:3 直播的绝大多数）：DAR = 窗口比例 = 正好铺满；
+                //   · 画面和窗口一样宽：强制成同一个比例等于什么都不做，看不出差别；
+                //   · 画面比窗口宽（宽银幕）：会被纵向拉伸填满 —— 属于「一律拉满」的代价。
+                // 这样 DAR 在 play() 之前就下去了，**第一帧出来就是最终画幅**，全程无跳变。
                 fb.setFitAspect(0f)
                 fb.setStretchAspect(0f)
-                val vlcFill = autoActive && cropMode != CropMode.NONE && isLandscapeHost()
+                // 关掉自动去黑边、或档位选「保留原比例」时仍然尊重用户，不拉。
+                val vlcFill = playSettings.autoCrop &&
+                    playSettings.zoomMode == "fit" &&
+                    playSettings.autoCropStrength != 2 &&
+                    isLandscapeHost()
                 val hostAspect = if (videoHost.width > 0 && videoHost.height > 0) {
                     videoHost.width.toFloat() / videoHost.height
                 } else 0f
@@ -2261,6 +2265,8 @@ class MainActivity : AppCompatActivity() {
         if (!playSettings.autoCrop) return
         // 用户手动选过裁切/拉伸/自定义缩放，就完全以用户为准
         if (playSettings.zoomMode != "fit") return
+        // 全程 VLC 档的画幅是确定性的（横屏一律 DAR = 窗口比例），不需要采样
+        if (playSettings.forceVlc) return
         if (autoCropScheduled || autoCropDone) return
         autoCropTries = 0
         autoCropCandidatePct = 0
@@ -2272,6 +2278,9 @@ class MainActivity : AppCompatActivity() {
     private fun detectBlackBars() {
         autoCropScheduled = false
         if (!playSettings.autoCrop || playSettings.zoomMode != "fit") return
+        // 全程 VLC 档不采样：这一档的画幅是确定性的（横屏一律强制 DAR = 窗口比例），
+        // 采样既改不动画幅，又会在已经拉满的画面上一路「采不到黑边」，纯浪费。
+        if (playSettings.forceVlc) return
         if (isFinishing || isDestroyed) return
         if (pagePlayer.visibility != View.VISIBLE) return
         if (videoHost.width <= 0 || videoHost.height <= 0) {
@@ -2288,10 +2297,6 @@ class MainActivity : AppCompatActivity() {
         // 黑边，采出来必然判「无黑边」，反而会把正确的裁切撤掉。软解频道尤其容易中这个招。
         if (lastVideoW > 0 && lastVideoH > 0) {
             autoCropDone = true
-            // 画幅已按确定性比例下发。这一档若判出「不需要铺满」，就不会有重建，
-            // 也就不会有下一轮 onFirstFrame —— 必须在这里把压着的静止图揭掉，
-            // 否则要一直等到 6 秒兜底（看起来就是卡住）。
-            if (cropMode == CropMode.NONE) revealIfAwaitingCrop()
             return
         }
         val surface: View? = fallbackPlayer?.videoSurface() ?: playerViewRef?.videoSurfaceView
@@ -2309,10 +2314,7 @@ class MainActivity : AppCompatActivity() {
     private fun retryAutoCrop() {
         if (autoCropTries >= MAX_AUTO_CROP_TRIES) {
             // 采样一直不成功（整屏黑、设备不支持拷贝）：本轮收工，等下次换台再试。
-            // 若正在「等画幅定稿才揭」，这里必须把图揭掉 —— 宁可这一路留点黑边，
-            // 也不能让用户对着一张静止图干等。
             autoCropDone = true
-            revealIfAwaitingCrop()
             return
         }
         autoCropTries++
@@ -2353,8 +2355,6 @@ class MainActivity : AppCompatActivity() {
                 cropMode = CropMode.NONE
                 applyVideoLayout()
             }
-            // 画幅定稿了（本来就是满的），之前压着没揭的图现在可以揭
-            revealIfAwaitingCrop()
             return
         }
         // 连续两次算出同一个值才应用：切源瞬间和暗场可能摸到一帧假黑边。
@@ -2374,18 +2374,13 @@ class MainActivity : AppCompatActivity() {
         autoCropDone = true
         val want = decideCrop(needed / 100f)
         if (want == cropMode) {
-            // 结论跟当前画幅一致：不用重新下发，也不会重建，直接揭
-            revealIfAwaitingCrop()
+            // 结论跟当前画幅一致：不用重新下发
             return
         }
         cropMode = want
         // 全程 VLC 档：采样已用像素确认黑边，不再让 videoNarrowerThanHost() 用
         // 常拿不到的轨道尺寸二次否决（否则就是「提示已铺满、画面没动」）。
         applyVideoLayout(fromBlackBarSample = true)
-        // 画幅到此定稿。全程 VLC 档下发的是「强制显示比例」——即时生效、不重建管线，
-        // 只要给 vout 一两帧重排画面矩形的时间就能揭，用户看不到任何跳变；
-        // 不再需要等「重建完成后的那次出画」，也就没有中间那段黑屏/闪动。
-        revealIfAwaitingCrop(if (playSettings.forceVlc) VLC_DAR_SETTLE_MS else 0L)
         // 刻意不弹「检测到黑边，已拉伸铺满」：横屏几乎每个频道都需要铺满，
         // 每次切台弹一遍等于噪音，功能本身不需要用户确认。
     }
@@ -2431,8 +2426,12 @@ class MainActivity : AppCompatActivity() {
      */
     private fun vlcCachingMs(): Int {
         val s = playSettings.liveDelayS
-        if (s <= 0) return 8_000
-        return (s * 1000).coerceIn(4_000, 15_000)
+        if (s > 0) return (s * 1000).coerceIn(4_000, 15_000)
+        // 全程 VLC 档：VLC 的开播等待 ≈ 缓存厚度（要先攒够这么多数据才开播），
+        // 8 秒缓存等于每次点开频道先干等一两秒。这一档用户要的是「点开就出画」，
+        // 用 2.5 秒换秒开；线路差的自然会在播放中缓冲，那也是「线路质量差的除外」。
+        if (playSettings.forceVlc) return VLC_FAST_CACHING_MS
+        return 8_000
     }
 
     /**
@@ -2442,9 +2441,17 @@ class MainActivity : AppCompatActivity() {
      * @param codecLabel 识别到的音频编码（AC-3、MP2…），仅用于状态提示
      */
     private fun startVlcFallback(source: Source, codecLabel: String = "音频") {
-        // 先抓一帧旧画面，再往下走：Exo 一 stop 它的 surface 就黑，而 VLC 从建 SurfaceView
-        // 到出首帧还要 1~2 秒，这段黑洞就是「切软解黑屏一下」。抓帧是异步的（PixelCopy），
-        // 但只有一帧的工夫（约 16~50ms），Exo 在这期间照常播放，用户看不出来。
+        // 全程 VLC 档不抓帧：这一档屏幕上一直出画的就是 VLC 自己的 SurfaceView，
+        // 而 Exo 的视图自始至终是隐藏的 —— 对它做 PixelCopy 只能抓到过期帧或全黑，
+        // 还要占掉一次异步往返（最坏等满 SWITCH_FRAME_CAPTURE_TIMEOUT_MS）。
+        // 这段时间就是「点开频道到出画」的净延迟，直接省掉。
+        if (playSettings.forceVlc) {
+            startVlcFallbackNow(source, codecLabel, null)
+            return
+        }
+        // 自动档：先抓一帧旧画面，再往下走 —— Exo 一 stop 它的 surface 就黑，而 VLC 从建
+        // SurfaceView 到出首帧还要 1~2 秒，这段黑洞就是「切软解黑屏一下」。抓帧是异步的
+        // （PixelCopy），但只有一帧的工夫（约 16~50ms），Exo 在这期间照常播放，用户看不出来。
         val token = ++kernelSwitchToken
         val urlAtStart = playerManager?.playingUrl
         captureSwitchFrame { bmp ->
@@ -2554,11 +2561,9 @@ class MainActivity : AppCompatActivity() {
             // 视频真正开始渲染了：此时揭掉静止图，揭开的那一帧就是视频画面，全程无黑屏。
             onFirstFrame = firstFrameCb@{
                 if (handled) return@firstFrameCb
-                // 先问一句「画幅定稿了吗」。横屏全 VLC 档经常是「画面出来了、比例还不知道」，
-                // 这时候揭图就是让用户先看黑边、再看它跳成铺满。未定稿就先盖着，立刻采样。
-                if (deferRevealForCrop()) return@firstFrameCb
+                // 全程 VLC 档的画幅在 play() 之前就定稿了（横屏直接强制 DAR = 窗口比例），
+                // 首帧本身就是最终画面，所以这里不再等采样、立刻揭 —— 多压一帧都是在拖慢出画。
                 cancelFirstFrameFallback()
-                awaitingCropReveal = false
                 // 首帧已经画上去了，静止图可以直接淡出（淡出本身还有 200ms 过渡）。
                 hideSwitchFrame(0L)
             },
@@ -2593,18 +2598,11 @@ class MainActivity : AppCompatActivity() {
                     if (vw > 0 && vh > 0) {
                         lastVideoW = vw
                         lastVideoH = vh
-                        if (playSettings.forceVlc) {
-                            // 全程 VLC 档：拿到真实尺寸了，按确定性比例判一次画幅。
-                            //
-                            // 这一档的实现是「强制显示比例 DAR = 窗口比例」：只横向拉满、
-                            // 纵向一个像素不动，vout 只重排一次画面矩形，**不重建、不黑屏**。
-                            // 所以这里原地改一下画幅就行，静止图继续盖着，等采样确认后
-                            // 由 revealIfAwaitingCrop 在 vout 重排完成时揭开。
-                            applyAspectCrop(silent = true, force = true)
-                        } else {
-                            // 自动档（1.96 行为）：原样，只刷新去黑边决策
-                            applyAspectCrop()
-                        }
+                        // 自动档（1.96 行为）：只刷新去黑边决策。
+                        // 全程 VLC 档刻意什么都不做：这一档的画幅跟轨道尺寸无关
+                        // （横屏一律 DAR = 窗口比例，拉满不裁内容），出画后再重排一次画面
+                        // 只会制造我们正要消掉的那下跳变。
+                        if (!playSettings.forceVlc) applyAspectCrop()
                     }
                 }
             }
@@ -2861,58 +2859,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 首帧出画了，但画幅可能还没定稿 —— 这时先别揭静止图。返回 true 表示已接管揭图时机。
-     *
-     * 横屏 + 全程 VLC 档下，「出画」和「知道视频比例」是两件事：出画只要几百毫秒，
-     * 比例却要么等轨道上报（软解常见），要么靠像素采样（硬解常见）。出画就揭图的后果
-     * 就是用户看到的那套：先原比例 + 左右黑边 → 过一会儿黑边被拉掉 → 画面朝两个方向
-     * 各跳一下。把揭图压到画幅定稿之后，用户从头到尾只看到「静止图 → 最终画面」。
-     *
-     * 不满足条件时返回 false，调用方照旧立即揭图（自动档、竖屏、已有结论都不受影响）。
-     */
-    private fun deferRevealForCrop(): Boolean {
-        if (!playSettings.forceVlc) return false
-        if (!playSettings.autoCrop || playSettings.zoomMode != "fit") return false
-        if (autoCropDone) return false
-        // 轨道尺寸已上报：画幅是按确定性比例定的，不需要等采样
-        if (lastVideoW > 0 && lastVideoH > 0) return false
-        if (!isLandscapeHost()) return false
-        awaitingCropReveal = true
-        // 出画后的画面已经稳定，这一次采样允许一次命中，不必再等「连续两次一致」多耗 1.3 秒
-        autoCropTrustOnce = true
-        autoCropTries = 0
-        autoCropScheduled = true
-        autoCropCandidatePct = 0
-        autoCropStableHits = 0
-        uiHandler.removeCallbacks(autoCropRunnable)
-        uiHandler.postDelayed(autoCropRunnable, AUTO_CROP_FIRST_SAMPLE_MS)
-        // 采样一直拿不到结论时的兜底：不能因为等不到黑边判断就把画面永远盖住。
-        // 这一段比「等首帧」长得多，因为后面还叠着「改渲染缓冲 → vout 重建」
-        scheduleFirstFrameFallback(VLC_CROP_REVEAL_TIMEOUT_MS)
-        return true
-    }
-
-    /** 画幅已定稿：若之前为了等采样把揭图压住了，现在立刻揭（可延迟几帧，等 vout 重排）。 */
-    private fun revealIfAwaitingCrop(delayMs: Long = 0L) {
-        if (!awaitingCropReveal) return
-        awaitingCropReveal = false
-        cancelFirstFrameFallback()
-        if (delayMs > 0L) {
-            // 延迟揭也走「首帧兜底」那个任务槽：切台时 clearSwitchFrame 会一并撤掉，
-            // 不会出现「上一台的揭图任务把新一台的静止图淡掉」。
-            scheduleFirstFrameFallback(delayMs)
-            return
-        }
-        hideSwitchFrame(0L)
-    }
-
-    /**
      * 全程 VLC 档：排一道「首帧迟迟不来就强制揭图」的兜底。
      *
      * 正常路径由 onFirstFrame 撤销它；只有当 VLC 一直不回调 Vout 时才会真正触发。
-     *
-     * @param timeoutMs 兜底时长。等首帧用默认值；「等画幅定稿」那一段还要再叠上
-     *        「采样 + 改缓冲重建」的时间，必须给更长的预算，否则会在重建中途揭图。
      */
     private fun scheduleFirstFrameFallback(timeoutMs: Long = VLC_FIRST_FRAME_TIMEOUT_MS) {
         if (!playSettings.forceVlc) return
@@ -2922,7 +2871,6 @@ class MainActivity : AppCompatActivity() {
             if (!isFinishing && !isDestroyed && kernelSwitchFrame != null &&
                 pagePlayer.visibility == View.VISIBLE
             ) {
-                awaitingCropReveal = false
                 hideSwitchFrame(0L)
             }
         }
@@ -2967,8 +2915,6 @@ class MainActivity : AppCompatActivity() {
         kernelSwitchHidePending = false
         // 全程 VLC 档的「等首帧」兜底同理：切台后它不能落到新频道的画面上
         cancelFirstFrameFallback()
-        // 「等画幅定稿才揭」的状态也必须复位：它属于上一台，不能延续到下一台
-        awaitingCropReveal = false
         autoCropTrustOnce = false
         val iv = kernelSwitchFrame ?: return
         kernelSwitchFrame = null
@@ -3649,14 +3595,6 @@ private const val AUTO_CROP_RETRY_MS = 1_300L
 /** 自动去黑边：单轮最多采样几次（缓冲时间长、暗场时不要无限追着看） */
 private const val MAX_AUTO_CROP_TRIES = 6
 
-/**
- * 出画后的第一次黑边采样延迟。
- *
- * 正常起播路径把采样排在 3.5 秒后（那时 VLC 管线已稳），但横屏全 VLC 档要让
- * 「铺满」赶在揭图之前完成，等不起 3.5 秒。给出画后 120ms 就采一次 ——
- * 再早可能抓到还没画完的帧，再晚用户就多盯静止图。
- */
-private const val AUTO_CROP_FIRST_SAMPLE_MS = 260L
 /** 播放页顶部信息条：最后一次操作后多久自动淡出（毫秒） */
 private const val OVERLAY_AUTO_HIDE_MS = 4_500L
 
@@ -3706,21 +3644,14 @@ private const val SWITCH_FRAME_FADE_MS = 200L
 private const val VLC_FIRST_FRAME_TIMEOUT_MS = 6_000L
 
 /**
- * 全程 VLC 档：从「出画但画幅未定」到「画幅定稿」的兜底上限。
+ * 全程 VLC 档的直播缓存厚度（毫秒）。VLC 的开播要等缓存攒够，所以这个值直接
+ * 决定「点开频道多久出画」：8 秒缓存 ≈ 先等一两秒，2.5 秒 ≈ 半秒内开播。
  *
- * 这段只包含「黑边采样（含一两次重试）」——画幅是**强制显示比例**下发的，
- * 即时生效、不重建管线，所以不再需要为 vout 重建预留那 5 秒。
- * 兜底只是为了「采样实在拿不到结论时别一直盖着」，不是常规路径。
+ * 取 2.5 秒：一个 HLS 分片（常见 2–6 秒）上下，够吸收一次网络抖动；再薄就容易
+ * 在弱网源上一起播就卡。用户自己把「直播延迟」调大时以用户为准（那个值更稳）。
  */
-private const val VLC_CROP_REVEAL_TIMEOUT_MS = 4_500L
+private const val VLC_FAST_CACHING_MS = 2_500
 
-/**
- * 全程 VLC 档：下发强制显示比例后，等 vout 重排画面矩形的时长。
- *
- * DAR 是即时生效的，但 vout 重新布局画面矩形要一两帧。揭图前等这一小段，
- * 揭开的那一帧就已经是铺满的最终画面 —— 用户看不到「先黑边、再跳成铺满」。
- */
-private const val VLC_DAR_SETTLE_MS = 180L
 
 /**
  * 抓「切换前最后一帧」的超时。

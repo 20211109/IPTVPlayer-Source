@@ -425,6 +425,19 @@ class VlcFallbackPlayer(
     fun onHostResized() {
         if (released) return
         if (zoomMode == "scale") layoutSurface()
+        // 强制显示比例（左右拉满）：DAR 本来就等于「窗口比例」，窗口一变（转屏、进全屏、
+        // 手势条显隐）就必须跟着改，否则会拿竖屏的比例去拉横屏的窗口，画面直接变形。
+        // 这里不依赖界面回调的时机：视图尺寸一变就重算，只改显示参数，不重建、不黑屏。
+        if (displayAspect > 0f) {
+            val sv = surfaceView
+            if (sv != null && sv.width > 0 && sv.height > 0) {
+                val a = sv.width.toFloat() / sv.height
+                if (a > 0.2f && a < 6f && abs(a - displayAspect) > 0.004f) {
+                    displayAspect = a
+                    applyDisplayAspect()
+                }
+            }
+        }
         // 按比例定尺寸时视图尺寸跟着宿主走，宿主变了必须重排
         if (fitAspect > 0f) {
             layoutSurface()
