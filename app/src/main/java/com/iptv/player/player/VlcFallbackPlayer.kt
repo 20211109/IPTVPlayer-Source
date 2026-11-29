@@ -9,6 +9,7 @@ import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
 import java.util.concurrent.ExecutorService
@@ -334,9 +335,10 @@ class VlcFallbackPlayer(
         if (firstFrameReported || !playingSeen) return
         if (released || g != generation) return
         if (!voutSeen) {
-            // 复用 vout 的换台：vout 已经在了，VLC 不一定再发 Vout 事件。
-            // 这里用 voutCount 直接确认「渲染目标确实存在着」，仍在就当作已建立。
-            if (!voutReused && safeVoutCount() <= 0) return
+            // 复用 vout 的换台：vout 一直存在，VLC 通常不会再发 Vout 事件。
+            // 若仍死等 voutSeen，界面只能等到 6 秒兜底才揭图，比黑屏还糟。
+            // 非复用路径保持原判据（必须真收到 Vout），不动 1.96 以来的时序。
+            if (!voutReused) return
             voutSeen = true
         }
         firstFrameReported = true
@@ -383,13 +385,6 @@ class VlcFallbackPlayer(
         softRecoverTried = false
         beginSession(url)
         return true
-    }
-
-    /** 当前 vout 数量（容错读取：个别机型在 release 边缘会抛） */
-    private fun safeVoutCount(): Int = try {
-        player?.voutCount ?: 0
-    } catch (t: Throwable) {
-        0
     }
 
     /**
