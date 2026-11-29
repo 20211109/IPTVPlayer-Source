@@ -34,6 +34,14 @@
         <item>texture</item>
     </string-array>
 
+    <!-- 全程 VLC 模式：0=auto(1.96行为) / 1=soft(全软解) / 2=hard(视频硬解)
+         顺序与 PlaybackSettings.VLC_MODE_* 一一对应，代码用 Spinner 位置直接映射。 -->
+    <string-array name="vlc_mode_labels">
+        <item>自动（1.96 原行为，推荐）</item>
+        <item>全程 VLC 全软解（硬解花屏时选）</item>
+        <item>全程 VLC 视频硬解（软解卡时选）</item>
+    </string-array>
+
     <!-- 去黑边档位：0 自动 / 1 一律裁切 / 2 保留原比例 / 3 一律拉伸
          顺序与 PlaybackSettings.autoCropStrength 一致；档位只决定「怎么摆画面」，
          具体判断在 MainActivity.decideCrop()，主内核与软解内核共用同一套规则。 -->

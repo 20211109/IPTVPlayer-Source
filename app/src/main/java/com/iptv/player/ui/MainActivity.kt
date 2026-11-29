@@ -1716,7 +1716,7 @@ class MainActivity : AppCompatActivity() {
                 liveDelayMs = liveDelayMs,
                 switchCooldownMs = cooldownMs,
                 decoderPriority = playSettings.decoderPriority,
-                forceVlcFullSoft = playSettings.forceSoftVideo
+                forceVlcFullSoft = playSettings.forceVlc
             )
         } catch (t: Throwable) {
             // 兜底：即便老盒子因奇怪参数/解码能力抛错，也绝不能闪退
@@ -1730,7 +1730,7 @@ class MainActivity : AppCompatActivity() {
                     liveDelayMs = 0,
                     switchCooldownMs = cooldownMs,
                     decoderPriority = playSettings.decoderPriority,
-                    forceVlcFullSoft = playSettings.forceSoftVideo
+                    forceVlcFullSoft = playSettings.forceVlc
                 )
             } catch (t2: Throwable) {
                 toast("播放器初始化失败：${t2.message ?: t2.javaClass.simpleName}")
@@ -1802,17 +1802,18 @@ class MainActivity : AppCompatActivity() {
         // 保证这类频道一定出声；兜底内核也起不来时再退化为无声播放。
         pm.onAudioFallback = { source, codec ->
             runOnUiThread {
-                // 全软解模式下每条线路已由 onForceVlc 统一用 VLC 接管，
+                // 全程 VLC 模式下每条线路已由 onForceVlc 统一用 VLC 接管，
                 // 忽略 MP2 巡检的二次触发，避免同一条线路重复起播闪一下。
-                if (!playSettings.forceSoftVideo) startVlcFallback(source, codec)
+                if (!playSettings.forceVlc) startVlcFallback(source, codec)
             }
         }
-        // 全程 VLC 全软解模式：switchTo 每次换源都会回调这里，用 VLC 内核接管该线路。
-        // 走同一条 startVlcFallback 链路（抓帧遮挡 + 挂起 Exo + 全软解起播）。
+        // 全程 VLC 模式：switchTo 每次换源都会回调这里，用 VLC 内核接管该线路。
+        // 走同一条 startVlcFallback 链路（抓帧遮挡 + 挂起 Exo + 按模式软解/硬解起播）。
         pm.onForceVlc = { source ->
             runOnUiThread {
-                if (playSettings.forceSoftVideo && currentChannel != null) {
-                    startVlcFallback(source, "全软解")
+                if (playSettings.forceVlc && currentChannel != null) {
+                    val label = if (playSettings.vlcMode == PlaybackSettings.VLC_MODE_SOFT) "全软解" else "全硬解"
+                    startVlcFallback(source, label)
                 }
             }
         }
@@ -2320,9 +2321,9 @@ class MainActivity : AppCompatActivity() {
         playerViewRef?.visibility = View.GONE
         pbLoading.visibility = View.VISIBLE
         // 编码名缺失时（例如解码失败路径拿不到轨道信息）避免出现「音频 音频」的重复文案；
-        // 全软解模式传的是「全软解」标记，直接用它，避免拼成「全软解 音频软解」。
+        // 全程 VLC 模式传的是「全软解」/「全硬解」标记，直接用它，避免拼成重复文案。
         val audioDesc = when {
-            codecLabel == "全软解" -> "全软解"
+            codecLabel == "全软解" || codecLabel == "全硬解" -> codecLabel
             codecLabel.isBlank() || codecLabel == "音频" -> "音频"
             else -> "$codecLabel 音频"
         }
@@ -2371,8 +2372,10 @@ class MainActivity : AppCompatActivity() {
                 // 手机上就一直留着左右黑边（这里补上，且与主内核同一套规则）。
                 // force：VLC 重建管线（转屏、卡死恢复）后是新实例，画幅要重灌一遍。
                 applyAspectCrop(silent = true, force = true)
-                // VLC 的 Playing 事件代表音视频轨都已解出来，这时候是真的有声音了
-                setStatus("$currentLineLabel · 播放中（${audioDesc}软解）", R.color.green)
+                // VLC 的 Playing 事件代表音视频轨都已解出来，这时候是真的有声音了。
+                // 全程 VLC 标记自带软/硬解字样，普通 MP2 场景才需要补「软解」。
+                val decodeDesc = if (codecLabel == "全软解" || codecLabel == "全硬解") audioDesc else "${audioDesc}软解"
+                setStatus("$currentLineLabel · 播放中（$decodeDesc）", R.color.green)
                 // 首帧已经出来了，但先别急着揭掉那张静止图：setVideoScale 是异步下发，
                 // Playing 后 400ms / 1200ms 还有重试，画幅可能在这期间才真正生效。
                 // 多盖这一会儿，就把「画面上下拉一下」藏在了静止画面后面。
@@ -2395,8 +2398,18 @@ class MainActivity : AppCompatActivity() {
             // 与 Exo 侧的「直播延迟」同量级：用户把这个值调大后，两条内核都要跟着变厚，
             // 否则同一频道换内核就换了一套缓冲表现，用户会觉得「一会儿稳一会儿卡」。
             networkCachingMs = vlcCachingMs(),
-            // 全程 VLC 全软解开关：打开后 VLC 从第一帧就走软解，不等硬解卡死再降级
-            forceSoftAtStart = playSettings.forceSoftVideo
+            // 全程 VLC 模式：soft 档从第一帧就走软解，hard 档保持视频硬解
+            forceSoftAtStart = playSettings.vlcMode == PlaybackSettings.VLC_MODE_SOFT,
+            // VLC 内核上报视频真实宽高，让去黑边在全程 VLC（软解/硬解）下也能按轨道比例判断
+            onVideoSize = { vw, vh ->
+                runOnUiThread {
+                    if (vw > 0 && vh > 0) {
+                        lastVideoW = vw
+                        lastVideoH = vh
+                        applyAspectCrop()
+                    }
+                }
+            }
         )
         fallbackPlayer = fallback
         // 新实例的 zoomMode 是默认的 fit，必须先把「当前决策」原样灌进去，
@@ -2949,7 +2962,7 @@ class MainActivity : AppCompatActivity() {
         val spRender = view.findViewById<android.widget.Spinner>(R.id.spRender)
         val cbAudio = view.findViewById<android.widget.CheckBox>(R.id.cbAudio)
         val cbAudioCompat = view.findViewById<android.widget.CheckBox>(R.id.cbAudioCompat)
-        val cbForceSoftVideo = view.findViewById<android.widget.CheckBox>(R.id.cbForceSoftVideo)
+        val spVlcMode = view.findViewById<android.widget.Spinner>(R.id.spVlcMode)
         val cbAutoCrop = view.findViewById<android.widget.CheckBox>(R.id.cbAutoCrop)
         val spCropStrength = view.findViewById<android.widget.Spinner>(R.id.spCropStrength)
         val spSourceRefresh = view.findViewById<android.widget.Spinner>(R.id.spSourceRefresh)
@@ -3000,7 +3013,13 @@ class MainActivity : AppCompatActivity() {
         spRender.setSelection(renderValues.indexOf(playSettings.renderMode).coerceAtLeast(0))
         cbAudio.isChecked = playSettings.audioEnabled
         cbAudioCompat.isChecked = playSettings.audioCompat
-        cbForceSoftVideo.isChecked = playSettings.forceSoftVideo
+        spVlcMode.setSelection(
+            when (playSettings.vlcMode) {
+                PlaybackSettings.VLC_MODE_SOFT -> 1
+                PlaybackSettings.VLC_MODE_HARD -> 2
+                else -> 0
+            }
+        )
         cbAutoCrop.isChecked = playSettings.autoCrop
         spCropStrength.setSelection(playSettings.autoCropStrength.coerceIn(0, 3))
 
@@ -3015,7 +3034,7 @@ class MainActivity : AppCompatActivity() {
                 val oldDecoder = playSettings.decoderPriority
                 val oldRender = playSettings.renderMode
                 val oldAudio = playSettings.audioEnabled
-                val oldForceSoft = playSettings.forceSoftVideo
+                val oldVlcMode = playSettings.vlcMode
                 val oldAutoCrop = playSettings.autoCrop
                 val oldCropStrength = playSettings.autoCropStrength
                 val oldRefreshMin = playSettings.sourceRefreshMin
@@ -3047,7 +3066,11 @@ class MainActivity : AppCompatActivity() {
                     renderValues[spRender.selectedItemPosition.coerceIn(0, renderValues.size - 1)]
                 playSettings.audioEnabled = cbAudio.isChecked
                 playSettings.audioCompat = cbAudioCompat.isChecked
-                playSettings.forceSoftVideo = cbForceSoftVideo.isChecked
+                playSettings.vlcMode = when (spVlcMode.selectedItemPosition.coerceIn(0, 2)) {
+                    1 -> PlaybackSettings.VLC_MODE_SOFT
+                    2 -> PlaybackSettings.VLC_MODE_HARD
+                    else -> PlaybackSettings.VLC_MODE_AUTO
+                }
                 playSettings.autoCrop = cbAutoCrop.isChecked
                 playSettings.autoCropStrength = spCropStrength.selectedItemPosition.coerceIn(0, 3)
                 // 刷新档位变化（含开启/关闭）后立即重排定时任务
@@ -3076,7 +3099,7 @@ class MainActivity : AppCompatActivity() {
                 val needRebuild = oldTls != playSettings.insecureTls ||
                     oldDecoder != playSettings.decoderPriority ||
                     oldRender != playSettings.renderMode ||
-                    oldForceSoft != playSettings.forceSoftVideo ||
+                    oldVlcMode != playSettings.vlcMode ||
                     oldEngine != engineNow
 
                 if (needRebuild) {

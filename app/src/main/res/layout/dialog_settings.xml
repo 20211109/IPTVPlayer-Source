@@ -242,22 +242,37 @@
             android:textSize="11sp"
             android:textColor="@color/text_secondary" />
 
-        <!-- 全程 VLC 全软解：机顶盒硬解局部花屏时打开 -->
-        <CheckBox
-            android:id="@+id/cbForceSoftVideo"
+        <!-- 全程 VLC 模式（三档）：auto=1.96 行为 / soft=全软解 / hard=视频硬解 -->
+        <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:buttonTint="@color/brand_cyan"
-            android:text="全程 VLC 软解（硬解花屏时打开）"
+            android:text="全程 VLC 模式"
             android:textColor="@color/text_primary"
             android:textSize="13sp" />
+
+        <!-- 电视遥控器聚焦时必须看得见：Spinner 自身没有焦点态，套一层带描边的容器 -->
+        <FrameLayout
+            android:id="@+id/rowVlcMode"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:addStatesFromChildren="true"
+            android:background="@drawable/bg_nav_capsule">
+
+            <Spinner
+                android:id="@+id/spVlcMode"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:entries="@array/vlc_mode_labels"
+                android:spinnerMode="dialog" />
+        </FrameLayout>
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="开启后所有频道都用 VLC 内核播放，视频和音频全部软件解码，可绕开部分机顶盒的硬解花屏、播几秒定格。代价：点开频道要等 1~2 秒才出画面，弱 CPU 播高码率/4K 可能掉帧。没有花屏的设备不要开。保存后自动重新加载当前频道。"
+            android:text="自动=1.96 原行为（Exo 秒出画，仅 MP2 等切 VLC）；全软解=所有频道 VLC、视频音频全软解，绕开硬解花屏但弱 CPU 会卡；全硬解=所有频道 VLC、视频硬解音频软解，适合软解卡但硬解正常的盒子。后两档点开都要等 1~2 秒。保存后自动重新加载当前频道。"
             android:textSize="11sp"
             android:textColor="@color/text_secondary" />
 

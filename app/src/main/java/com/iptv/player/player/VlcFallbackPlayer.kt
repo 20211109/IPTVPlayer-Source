@@ -56,7 +56,12 @@ class VlcFallbackPlayer(
      * true：从第一帧起就 `:avcodec-hw=none`，绕开硬解花屏的机顶盒。
      * play() 重置 forceSoftVideo 时会以本值为准，而不是一律清成 false。
      */
-    private val forceSoftAtStart: Boolean = false
+    private val forceSoftAtStart: Boolean = false,
+    /**
+     * VLC 内核上报视频真实宽高（已折算像素宽高比）。全程 VLC 模式下 Exo 被挂起、
+     * 拿不到轨道尺寸，界面侧的去黑边就没了依据 —— 靠这个回调补上，软解/硬解通用。
+     */
+    private val onVideoSize: ((Int, Int) -> Unit)? = null
 ) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -507,6 +512,8 @@ class VlcFallbackPlayer(
                                 // 出画面之后再开始盯「卡死」：起播阶段的缓冲不算
                                 startStallWatch()
                                 onPrepared()
+                                // 上报视频真实宽高给界面去黑边（全程 VLC 模式下 Exo 不报尺寸）
+                                reportVideoSize(g)
                                 // vout 刚 attach 时 setVideoScale 有可能被拒（异常还被吞掉），
                                 // 补两次：裁切/拉伸在不同机型上生效时机不一样，重试比「猜」便宜。
                                 mainHandler.postDelayed({
@@ -546,6 +553,37 @@ class VlcFallbackPlayer(
             mp.play()
         } catch (t: Throwable) {
             fail("$ERR_INIT_PREFIX：${t.message ?: t.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * 把 VLC 解出的视频真实宽高上报给界面，供去黑边按比例判断。
+     * 全程 VLC 模式下 Exo 被挂起、不会上报尺寸，界面侧 lastVideoW/H 一直是 0，
+     * 4:3 频道就留着黑边 —— 这里补上。会重试几次，因为 Playing 事件刚到时轨道详情
+     * 偶尔还没填充（返回 0）。
+     */
+    private fun reportVideoSize(g: Int, tries: Int = 0) {
+        if (released || g != generation || onVideoSize == null) return
+        val track = try {
+            player?.currentVideoTrack
+        } catch (t: Throwable) {
+            null
+        }
+        val w = track?.width ?: 0
+        val h = track?.height ?: 0
+        if (w > 0 && h > 0) {
+            // 折算像素宽高比，和 Exo 的 videoSize.pixelWidthHeightRatio 口径一致
+            val sar = try {
+                val num = track?.sarNum ?: 0
+                val den = track?.sarDen ?: 0
+                if (num > 0 && den > 0) num.toFloat() / den else 1f
+            } catch (t: Throwable) {
+                1f
+            }
+            val realW = (w * sar).toInt()
+            mainHandler.post { onVideoSize?.invoke(realW, h) }
+        } else if (tries < VIDEO_SIZE_REPORT_MAX_TRIES) {
+            mainHandler.postDelayed({ reportVideoSize(g, tries + 1) }, VIDEO_SIZE_REPORT_STEP_MS)
         }
     }
 
@@ -826,6 +864,10 @@ class VlcFallbackPlayer(
         /** 起播前等待 surface 量好尺寸的次数与间隔（10 × 50ms = 最多 500ms） */
         const val ENGINE_WAIT_MAX = 10
         const val ENGINE_WAIT_STEP_MS = 50L
+
+        /** 上报视频尺寸的重试：Playing 刚到时轨道详情偶尔还没填充（8 × 250ms = 2 秒） */
+        const val VIDEO_SIZE_REPORT_MAX_TRIES = 8
+        const val VIDEO_SIZE_REPORT_STEP_MS = 250L
 
         /** 两次重建的最小间隔，防止尺寸抖动导致反复重建 */
         const val RESTART_COOLDOWN_MS = 3000L

@@ -48,6 +48,12 @@ class PlaybackSettings(context: Context) {
         const val KEY_AUDIO_ENABLED = "audio_enabled"          // 关掉即「仅视频」
         // 视频强制软解：部分机顶盒硬解 MPEG-2/H.264 会局部花屏，开启后两个内核都走软解
         const val KEY_FORCE_SOFT_VIDEO = "force_soft_video"
+        // 全程 VLC 模式（三档）：auto=1.96 行为 / soft=全程VLC全软解 / hard=全程VLC视频硬解
+        // 换 key 是为了让 1.99 存过布尔开关的用户迁移到新档位（见 vlcMode 的 getter）
+        const val KEY_VLC_MODE = "vlc_mode_v1"
+        const val VLC_MODE_AUTO = "auto"
+        const val VLC_MODE_SOFT = "soft"
+        const val VLC_MODE_HARD = "hard"
 
         // 默认值
         const val DEF_STALL_WINDOW = 12
@@ -78,6 +84,8 @@ class PlaybackSettings(context: Context) {
         const val DEF_RENDER_MODE = "surface"
         /** 视频强制软解默认关闭：保持 1.96 行为，只在该机顶盒硬解花屏时由用户手动打开 */
         const val DEF_FORCE_SOFT_VIDEO = false
+        /** 全程 VLC 默认关闭（auto）：完全保持 1.96 行为 */
+        const val DEF_VLC_MODE = VLC_MODE_AUTO
         /** 定时刷新默认关闭：新功能不擅自定时走网络流量 */
         const val DEF_SOURCE_REFRESH_MIN = 0
     }
@@ -199,17 +207,47 @@ class PlaybackSettings(context: Context) {
         set(v) = sp.edit().putString(KEY_RENDER_MODE, v).apply()
 
     /**
-     * 视频强制软解（针对硬解花屏的机顶盒）。
-     * 默认关闭，行为与 1.96 完全一致。开启后：
-     *  - Exo 主内核：MediaCodecSelector 把软件解码器排到最前；
-     *  - VLC 兜底内核：起播即 `:avcodec-hw=none`，视频走 FFmpeg 软解。
-     * 代价：弱 CPU 播高码率/4K 时可能掉帧，所以只给有需要的设备开。
-     * 注意：这是「优先/尽量软解」，不是「禁止硬解」——软解码器不存在时仍会回退硬解，
-     * 避免个别格式没有软解码器时直接黑屏。
+     * 全程 VLC 模式（三档）：
+     *  - auto（默认）：完全 1.96 行为 —— Exo 主内核秒出画，只有 MP2 等才切 VLC；
+     *  - soft：所有频道走 VLC，视频 + 音频全软解（`:avcodec-hw=none`），绕开硬解花屏；
+     *  - hard：所有频道走 VLC，视频硬解、音频仍由 FFmpeg 软解。
+     *
+     * 代价：soft/hard 都要等 VLC 首帧 1~2 秒；soft 在弱 CPU 播高码率/4K 会掉帧。
+     * 迁移：1.99 存过布尔 KEY_FORCE_SOFT_VIDEO=true 的用户，首次读取自动映射成 soft，
+     *       写回新 key，避免升级后开关「无故丢失」。
      */
-    var forceSoftVideo: Boolean
-        get() = sp.getBoolean(KEY_FORCE_SOFT_VIDEO, DEF_FORCE_SOFT_VIDEO)
-        set(v) = sp.edit().putBoolean(KEY_FORCE_SOFT_VIDEO, v).apply()
+    var vlcMode: String
+        get() {
+            if (sp.contains(KEY_VLC_MODE)) {
+                return when (sp.getString(KEY_VLC_MODE, DEF_VLC_MODE)) {
+                    VLC_MODE_SOFT -> VLC_MODE_SOFT
+                    VLC_MODE_HARD -> VLC_MODE_HARD
+                    else -> VLC_MODE_AUTO
+                }
+            }
+            // 1.99 老用户迁移：旧布尔开关为 true 视为 soft
+            return if (sp.getBoolean(KEY_FORCE_SOFT_VIDEO, DEF_FORCE_SOFT_VIDEO)) {
+                VLC_MODE_SOFT
+            } else {
+                VLC_MODE_AUTO
+            }
+        }
+        set(v) {
+            val mode = when (v) {
+                VLC_MODE_SOFT -> VLC_MODE_SOFT
+                VLC_MODE_HARD -> VLC_MODE_HARD
+                else -> VLC_MODE_AUTO
+            }
+            sp.edit()
+                .putString(KEY_VLC_MODE, mode)
+                .putBoolean(KEY_FORCE_SOFT_VIDEO, mode == VLC_MODE_SOFT)
+                .apply()
+        }
+
+    /** 派生：是否全程走 VLC（soft 或 hard 都是） */
+    val forceVlc: Boolean get() = vlcMode != VLC_MODE_AUTO
+    /** 派生：全程 VLC 时视频是否强制软解（只有 soft 档） */
+    val forceSoftVideo: Boolean get() = vlcMode == VLC_MODE_SOFT
 
     /** 是否输出声音；关闭即「仅视频」（音频解码器缺失时最稳） */
     var audioEnabled: Boolean
@@ -252,6 +290,7 @@ class PlaybackSettings(context: Context) {
             .putString(KEY_DECODER_PRIORITY, DEF_DECODER_PRIORITY)
             .putString(KEY_RENDER_MODE, DEF_RENDER_MODE)
             .putBoolean(KEY_FORCE_SOFT_VIDEO, DEF_FORCE_SOFT_VIDEO)
+            .putString(KEY_VLC_MODE, DEF_VLC_MODE)
             .putBoolean(KEY_AUDIO_ENABLED, true)
             .putInt(KEY_SOURCE_REFRESH_MIN, DEF_SOURCE_REFRESH_MIN)
             .apply()
