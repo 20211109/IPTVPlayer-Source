@@ -315,6 +315,15 @@ class VlcFallbackPlayer(
     private var firstFrameReported = false
 
     /**
+     * 本代会话是否**复用了上一台的 vout**（换台只换 media，见 [switchMedia]）。
+     *
+     * 复用时 vout 一直存在，VLC 通常不会再发一次 Vout 事件；若仍死等 voutSeen，
+     * 界面就只能等到 6 秒兜底才揭图 —— 换台会变成「秒出画但盖着图 6 秒」，
+     * 比黑屏还糟。所以这一档改用「Playing + voutCount>0」作为出画判据。
+     */
+    private var voutReused = false
+
+    /**
      * 「首帧出画」的判定：Playing 到了（轨已解出）+ vout 已建立（有渲染目标），
      * 再等 [FIRST_FRAME_SETTLE_MS] 让首帧真正画上去，才通知界面揭静止图。
      *
@@ -322,8 +331,14 @@ class VlcFallbackPlayer(
      * 只有 Vout 时可能还没解码出画面。
      */
     private fun maybeReportFirstFrame(g: Int) {
-        if (firstFrameReported || !playingSeen || !voutSeen) return
+        if (firstFrameReported || !playingSeen) return
         if (released || g != generation) return
+        if (!voutSeen) {
+            // 复用 vout 的换台：vout 已经在了，VLC 不一定再发 Vout 事件。
+            // 这里用 voutCount 直接确认「渲染目标确实存在着」，仍在就当作已建立。
+            if (!voutReused && safeVoutCount() <= 0) return
+            voutSeen = true
+        }
         firstFrameReported = true
         mainHandler.postDelayed({
             if (!released && g == generation) onFirstFrame?.invoke()
@@ -367,6 +382,97 @@ class VlcFallbackPlayer(
         forceSoftVideo = forceSoftAtStart
         softRecoverTried = false
         beginSession(url)
+        return true
+    }
+
+    /** 当前 vout 数量（容错读取：个别机型在 release 边缘会抛） */
+    private fun safeVoutCount(): Int = try {
+        player?.voutCount ?: 0
+    } catch (t: Throwable) {
+        0
+    }
+
+    /**
+     * 换台能否**原地复用**当前内核：不销毁 SurfaceView、不重建 MediaPlayer，只换 media。
+     *
+     * 这是「秒播」的关键路径：首次起播要建 SurfaceView → 等布局 → 建 MediaPlayer →
+     * attachViews → 建 vout → 初始化硬解器，真机上是 1~2 秒；而换 media 只走
+     * demux + 解码器初始化，vout 一直在，通常几百毫秒就能出首帧。
+     *
+     * 画幅/窗口尺寸变了（横竖屏切换、进出全屏）时必须返回 false，交给重建路径。
+     */
+    fun canSwitchInPlace(): Boolean {
+        if (released) return false
+        val mp = player ?: return false
+        val gone = try {
+            mp.isReleased
+        } catch (t: Throwable) {
+            false
+        }
+        if (gone) return false
+        val sv = surfaceView ?: return false
+        if (sv.width <= 0 || sv.height <= 0) return false
+        val valid = try {
+            sv.holder.surface.isValid
+        } catch (t: Throwable) {
+            false
+        }
+        if (!valid) return false
+        val (w, h) = targetSurfaceSize()
+        if (w <= 0 || h <= 0) return false
+        // 交给 VLC 的窗口尺寸必须跟当前 vout 一致，否则画面会按旧尺寸画在左上角/被裁
+        if (abs(w - voutWidth) >= 8 || abs(h - voutHeight) >= 8) return false
+        return true
+    }
+
+    /**
+     * 换台：复用同一个 vout，只换媒体源。
+     *
+     * 返回 true 表示已接管本次切换（即使内部失败也已通过 onFailed 上报，调用方不要再走
+     * 新建路径，否则会同时存在两个内核）；返回 false 表示当前实例不适合复用，
+     * 调用方应回退到 [play] 的全新建路径。
+     */
+    fun switchMedia(url: String): Boolean {
+        if (!canSwitchInPlace()) return false
+        val mp = player ?: return false
+        val vlc = VlcCore.obtain(context) ?: run {
+            fail(ERR_INIT)
+            return true
+        }
+        currentUrl = url
+        lastRestartAt = 0L
+        // 新频道 = 新的卡死计数；硬解策略回到本档默认（上一条流降级过软解不算到这条头上）
+        hardRestarts = 0
+        forceSoftVideo = forceSoftAtStart
+        softRecoverTried = false
+        stopStallWatch()
+        val g = ++generation
+        engineWaitTries = 0
+        playingSeen = false
+        voutSeen = false
+        firstFrameReported = false
+        voutReused = true
+        try {
+            // 监听器带新一代的 g：旧会话的迟到回调会被 generation 判定全部丢弃
+            attachEventListener(mp, g)
+            // 不调 stop()：libvlc 的 setMedia 会自己结束上一条流，而显式 stop 是异步的，
+            // 紧接着 setMedia 反而容易撞上「停在旧状态」的竞态。
+            // 关键收益：attachViews 不重来，vout 保留，SurfaceView 里上一台的最后一帧
+            // 会一直显示到新首帧覆盖 —— 换台的黑色空档从根上消失。
+            val media = buildLiveMedia(vlc, url)
+            mp.setMedia(media)
+            media.release()
+            applyScaleTypeAsync()
+            applyDisplayAspect()
+            mp.play()
+            // 兜一道「晚到的出画确认」：复用 vout 时事件序列跟首次起播不完全一样，
+            // 不能只靠事件把揭图拖到界面的 6 秒兜底。
+            mainHandler.postDelayed({
+                if (!released && g == generation) maybeReportFirstFrame(g)
+            }, REUSE_FIRST_FRAME_CHECK_MS)
+        } catch (t: Throwable) {
+            fail("$ERR_INIT_PREFIX：${t.message ?: t.javaClass.simpleName}")
+        }
         return true
     }
 
@@ -541,6 +647,8 @@ class VlcFallbackPlayer(
         playingSeen = false
         voutSeen = false
         firstFrameReported = false
+        // 这是全新起播（新建 SurfaceView），不是复用换台
+        voutReused = false
         val sv = SurfaceView(context).apply {
             // 兜底内核的 surface 只负责出画面：不能抢焦点、不能吃触摸，
             // 否则在部分机型上会把上层按钮的点击吞掉。
@@ -562,6 +670,101 @@ class VlcFallbackPlayer(
         }
         // post 而不是立即执行：等这一帧布局结束，surface 才有真实宽高
         sv.post { if (!released && g == generation) startEngine(url, g) }
+    }
+
+    private fun attachEventListener(mp: MediaPlayer, g: Int) {
+        mp.setEventListener(object : MediaPlayer.EventListener {
+            // 注意：3.6.x 这里声明的是 MediaPlayer.Event；3.7.x 改成了 AbstractVLCEvent，
+            // 本项目锁 3.6.5（3.7 要求 compileSdk 36），所以必须用具体子类做参数。
+            override fun onEvent(event: MediaPlayer.Event) {
+                if (released || g != generation) return
+                when (event.type) {
+                    // Playing 才是「真的有输出了」：此时音频/视频轨都已解出来，
+                    // 不像 IJK 的 prepared 那样只代表容器解析成功。
+                    MediaPlayer.Event.Playing -> mainHandler.post {
+                        if (!released && g == generation) {
+                            applyScaleTypeAsync()
+                            // 强制显示比例必须在 vout 存在之后下发才生效；
+                            // 每次新会话（起播 / 重建）都要重灌一遍，否则重建后回到原始比例。
+                            applyDisplayAspect()
+                            layoutSurface()
+                            // 出画面之后再开始盯「卡死」：起播阶段的缓冲不算
+                            startStallWatch()
+                            playingSeen = true
+                            onPrepared()
+                            // 上报视频真实宽高给界面去黑边（全程 VLC 模式下 Exo 不报尺寸）
+                            reportVideoSize(g)
+                            // 若 vout 早已建立（Vout 先于 Playing 到达），这里补一次首帧通知
+                            maybeReportFirstFrame(g)
+                            // vout 刚 attach 时 setVideoScale 有可能被拒（异常还被吞掉），
+                            // 补两次：裁切/拉伸在不同机型上生效时机不一样，重试比「猜」便宜。
+                            // 显示比例同理：vout 刚 attach 时下发可能被拒，补两次。
+                            // 这一步是即时生效的（不重建），多补几次没有副作用。
+                            mainHandler.postDelayed({
+                                if (!released && g == generation) {
+                                    applyScaleTypeAsync()
+                                    applyDisplayAspect()
+                                }
+                            }, 400L)
+                            mainHandler.postDelayed({
+                                if (!released && g == generation) {
+                                    applyScaleTypeAsync()
+                                    applyDisplayAspect()
+                                }
+                            }, 1200L)
+                        }
+                    }
+
+                    MediaPlayer.Event.EncounteredError -> mainHandler.post {
+                        if (!released && g == generation) fail(ERR_DECODE)
+                    }
+
+                    // Vout 建立 = 视频输出开始真正渲染。这才是「有画面了」的信号，
+                    // 比 Playing 晚但准。再等一小会儿让首帧画上去，然后通知界面揭图：
+                    // 静止图揭开的那一帧就是视频画面，不会露出黑屏。
+                    //
+                    // 注意 Vout 可能早于 Playing（窗口先建、轨后到），所以这里
+                    // 只在「vout 已有、且 Playing 已到」时才认，避免提前揭图。
+                    MediaPlayer.Event.Vout -> {
+                        val voutCount = try { event.voutCount } catch (t: Throwable) { 0 }
+                        if (voutCount > 0) {
+                            mainHandler.post {
+                                if (released || g != generation) return@post
+                                voutSeen = true
+                                // vout 一建立就补一次显示比例：此时下发最容易生效，
+                                // 首帧画上去就已经是铺满的几何，界面揭图时看不到任何跳变。
+                                applyDisplayAspect()
+                                maybeReportFirstFrame(g)
+                            }
+                        }
+                    }
+                }
+            }
+        })
+    }
+
+    /**
+     * 按直播流要求配好一份 Media：硬解策略、缓存厚度、时钟抖动、断线重连。
+     * 首次起播和「换台复用同一个 vout」两条路径共用，保证行为完全一致。
+     */
+    private fun buildLiveMedia(vlc: LibVLC, url: String): Media {
+        val media = Media(vlc, Uri.parse(url))
+        // 视频优先硬解，解不了自动退回软解；音频始终由 FFmpeg 解码（MP2/AC-3 靠这个）。
+        // 第二个参数是「强制」，旧代码写 true —— 强制硬解在不支持该规格的盒子上会
+        // 直接卡住解码器；改成 false 允许 VLC 自己回退到软解。
+        // 卡死看过一次仍救不回来时（forceSoftVideo），视频也强制软解：
+        // Amlogic 这类盒子的 MPEG-2/H.264 硬解在 libvlc 下有「播几秒定格」的毛病。
+        media.setHWDecoderEnabled(!forceSoftVideo, false)
+        media.addOption(":network-caching=$networkCachingMs")
+        media.addOption(":live-caching=$networkCachingMs")
+        // 直播流（TS/UDP/组播）的时钟抖动是「播几秒卡一下」的常见来源：
+        // 默认的时钟同步会在时间戳跳变时反复重排，关掉抖动补偿反而更稳。
+        media.addOption(":clock-jitter=0")
+        media.addOption(":clock-synchro=0")
+        // 断流时让 VLC 自己重连，别把连接直接丢掉（它会表现为永久定格）
+        media.addOption(":http-reconnect=true")
+        if (forceSoftVideo) media.addOption(":avcodec-hw=none")
+        return media
     }
 
     private fun startEngine(url: String, g: Int) {
@@ -639,91 +842,9 @@ class VlcFallbackPlayer(
             // 晚一步就是「先按原比例出一帧带黑边的画面，再横向拉开」——用户看到的就是那一下闪动。
             applyDisplayAspect()
 
-            mp.setEventListener(object : MediaPlayer.EventListener {
-                // 注意：3.6.x 这里声明的是 MediaPlayer.Event；3.7.x 改成了 AbstractVLCEvent，
-                // 本项目锁 3.6.5（3.7 要求 compileSdk 36），所以必须用具体子类做参数。
-                override fun onEvent(event: MediaPlayer.Event) {
-                    if (released || g != generation) return
-                    when (event.type) {
-                        // Playing 才是「真的有输出了」：此时音频/视频轨都已解出来，
-                        // 不像 IJK 的 prepared 那样只代表容器解析成功。
-                        MediaPlayer.Event.Playing -> mainHandler.post {
-                            if (!released && g == generation) {
-                                applyScaleTypeAsync()
-                                // 强制显示比例必须在 vout 存在之后下发才生效；
-                                // 每次新会话（起播 / 重建）都要重灌一遍，否则重建后回到原始比例。
-                                applyDisplayAspect()
-                                layoutSurface()
-                                // 出画面之后再开始盯「卡死」：起播阶段的缓冲不算
-                                startStallWatch()
-                                playingSeen = true
-                                onPrepared()
-                                // 上报视频真实宽高给界面去黑边（全程 VLC 模式下 Exo 不报尺寸）
-                                reportVideoSize(g)
-                                // 若 vout 早已建立（Vout 先于 Playing 到达），这里补一次首帧通知
-                                maybeReportFirstFrame(g)
-                                // vout 刚 attach 时 setVideoScale 有可能被拒（异常还被吞掉），
-                                // 补两次：裁切/拉伸在不同机型上生效时机不一样，重试比「猜」便宜。
-                                // 显示比例同理：vout 刚 attach 时下发可能被拒，补两次。
-                                // 这一步是即时生效的（不重建），多补几次没有副作用。
-                                mainHandler.postDelayed({
-                                    if (!released && g == generation) {
-                                        applyScaleTypeAsync()
-                                        applyDisplayAspect()
-                                    }
-                                }, 400L)
-                                mainHandler.postDelayed({
-                                    if (!released && g == generation) {
-                                        applyScaleTypeAsync()
-                                        applyDisplayAspect()
-                                    }
-                                }, 1200L)
-                            }
-                        }
+            attachEventListener(mp, g)
 
-                        MediaPlayer.Event.EncounteredError -> mainHandler.post {
-                            if (!released && g == generation) fail(ERR_DECODE)
-                        }
-
-                        // Vout 建立 = 视频输出开始真正渲染。这才是「有画面了」的信号，
-                        // 比 Playing 晚但准。再等一小会儿让首帧画上去，然后通知界面揭图：
-                        // 静止图揭开的那一帧就是视频画面，不会露出黑屏。
-                        //
-                        // 注意 Vout 可能早于 Playing（窗口先建、轨后到），所以这里
-                        // 只在「vout 已有、且 Playing 已到」时才认，避免提前揭图。
-                        MediaPlayer.Event.Vout -> {
-                            val voutCount = try { event.voutCount } catch (t: Throwable) { 0 }
-                            if (voutCount > 0) {
-                                mainHandler.post {
-                                    if (released || g != generation) return@post
-                                    voutSeen = true
-                                    // vout 一建立就补一次显示比例：此时下发最容易生效，
-                                    // 首帧画上去就已经是铺满的几何，界面揭图时看不到任何跳变。
-                                    applyDisplayAspect()
-                                    maybeReportFirstFrame(g)
-                                }
-                            }
-                        }
-                    }
-                }
-            })
-
-            val media = Media(vlc, Uri.parse(url))
-            // 视频优先硬解，解不了自动退回软解；音频始终由 FFmpeg 解码（MP2/AC-3 靠这个）。
-            // 第二个参数是「强制」，旧代码写 true —— 强制硬解在不支持该规格的盒子上会
-            // 直接卡住解码器；改成 false 允许 VLC 自己回退到软解。
-            // 卡死看过一次仍救不回来时（forceSoftVideo），视频也强制软解：
-            // Amlogic 这类盒子的 MPEG-2/H.264 硬解在 libvlc 下有「播几秒定格」的毛病。
-            media.setHWDecoderEnabled(!forceSoftVideo, false)
-            media.addOption(":network-caching=$networkCachingMs")
-            media.addOption(":live-caching=$networkCachingMs")
-            // 直播流（TS/UDP/组播）的时钟抖动是「播几秒卡一下」的常见来源：
-            // 默认的时钟同步会在时间戳跳变时反复重排，关掉抖动补偿反而更稳。
-            media.addOption(":clock-jitter=0")
-            media.addOption(":clock-synchro=0")
-            // 断流时让 VLC 自己重连，别把连接直接丢掉（它会表现为永久定格）
-            media.addOption(":http-reconnect=true")
-            if (forceSoftVideo) media.addOption(":avcodec-hw=none")
+            val media = buildLiveMedia(vlc, url)
             mp.setMedia(media)
             media.release()
             mp.play()
@@ -1054,6 +1175,14 @@ class VlcFallbackPlayer(
          * 覆盖这一步；宁可多盖一小会儿静止图，也不要揭开就露黑屏。
          */
         const val FIRST_FRAME_SETTLE_MS = 260L
+
+        /**
+         * 换台复用 vout 时，「Playing 之后再看一眼 voutCount / 报首帧」的延迟。
+         *
+         * 复用会话没有 Vout 事件可等，只能靠 Playing；但 Playing 刚到时视频输出
+         * 可能还在接管中，立刻报会让界面揭图揭出黑屏。220ms 覆盖这一步。
+         */
+        const val REUSE_FIRST_FRAME_CHECK_MS = 220L
 
         /** 两次重建的最小间隔，防止尺寸抖动导致反复重建 */
         const val RESTART_COOLDOWN_MS = 3000L

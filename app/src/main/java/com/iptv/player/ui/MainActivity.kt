@@ -226,6 +226,13 @@ class MainActivity : AppCompatActivity() {
     private var playerViewRef: PlayerView? = null
     /** MP2 等设备缺失音频解码器时临时接管的 VLC 兜底播放器（视频硬解 + 音频软件解码） */
     private var fallbackPlayer: VlcFallbackPlayer? = null
+
+    // VLC 兜底内核的「当前会话」回调。放字段而不是直接写进构造参数，是因为换台会复用
+    // 同一个内核（只换 media），新会话必须替换整条回调链，否则旧会话的 handled 会吞掉一切。
+    private var vlcPreparedCb: (() -> Unit)? = null
+    private var vlcFirstFrameCb: (() -> Unit)? = null
+    private var vlcRestartingCb: (() -> Unit)? = null
+    private var vlcFailedCb: ((String) -> Unit)? = null
     /** 兜底内核启动超时计时器 */
     private var fallbackTimeoutRunnable: Runnable? = null
 
@@ -1650,7 +1657,10 @@ class MainActivity : AppCompatActivity() {
         lastVideoW = 0
         lastVideoH = 0
         sampledVideoAspect = 0f
-        resetAutoCrop()
+        // 复用内核换台时不能走 resetAutoCrop：它在「已有画幅结论」时会立刻 applyVideoLayout，
+        // 而 forceVlc 分支的下发会让正在显示的旧画面先缩回原比例（用户看到「缩一下再铺满」）。
+        // 画幅本来就与频道无关（一律 = 窗口比例），保留结论即可。
+        if (playSettings.forceVlc && fallbackPlayer != null) resetAutoCropKeepResult() else resetAutoCrop()
         // 全程 VLC 档且旧内核还在屏幕上时，这里**不要**再下发画幅：
         // 那会把正在显示的旧画面改一下（比如把横屏的强制比例撤回原比例），
         // 用户先看到「画面缩回黑边」再看到换台。新实例起来时 startVlcFallbackNow
@@ -2504,11 +2514,33 @@ class MainActivity : AppCompatActivity() {
      */
     private fun startVlcFallback(source: Source, codecLabel: String = "音频") {
         if (playSettings.forceVlc) {
-            // 全程 VLC 档：屏幕上出画的一直是 VLC 自己的 SurfaceView（Exo 的视图是隐藏的），
-            // 所以要从它身上抓最后一帧。换台时旧实例一销毁，这块 surface 立刻变黑，
-            // 而新频道从建管线到出首帧要一两秒 —— 那正是用户看到的「切台黑 2 秒」。
-            // 抓一帧贴回去，这段时间用户看到的是「上一台画面停住」，然后直接跳成新频道。
-            val sv = fallbackPlayer?.videoSurface()
+            // 全程 VLC 档优先「原地复用」：不销毁 SurfaceView、不重建 MediaPlayer，
+            // 只换媒体源。首次起播要建 surface → 等布局 → attach vout → 初始化硬解器，
+            // 真机 1~2 秒；复用 vout 只走 demux + 解码器初始化，通常几百毫秒就出首帧。
+            // 这是「换台秒播」唯一有量级收益的做法，其余都只是零头。
+            val fb = fallbackPlayer
+            if (fb != null && fb.canSwitchInPlace()) {
+                // 旧画面还是要抓一帧：复用后 vout 里一般还留着上一台的最后一帧，
+                // 但个别机型换 media 会清成黑底 —— 盖一层图最稳，出首帧时自动淡出。
+                val sv = fb.videoSurface()
+                if (sv != null) {
+                    val token = ++kernelSwitchToken
+                    val urlAtStart = playerManager?.playingUrl
+                    captureVlcFrame(sv) { bmp ->
+                        if (token != kernelSwitchToken || playerManager?.playingUrl != urlAtStart) {
+                            bmp?.recycle()
+                            return@captureVlcFrame
+                        }
+                        switchVlcInPlace(source, codecLabel, bmp)
+                    }
+                    return
+                }
+                switchVlcInPlace(source, codecLabel, null)
+                return
+            }
+            // 首次起播，或窗口尺寸变了（横竖屏切换/进出全屏）必须重建：
+            // 旧实例的 surface 要销毁，先把它的最后一帧抓下来盖住这段空档。
+            val sv = fb?.videoSurface()
             if (sv != null) {
                 // 与自动档同样的防抢台校验：抓帧是异步的，这段时间里用户完全可能又换了一台。
                 // 不拦的话，上一台迟到的回调会拿旧地址去起 VLC，把新频道顶掉。
@@ -2548,6 +2580,103 @@ class MainActivity : AppCompatActivity() {
      * @param frame 切换前抓到的最后一帧；null 表示这台设备抓不到（API<24、不支持 PixelCopy、
      *              自定义缩放模式），此时行为与旧版完全一致，只是少了那层遮挡。
      */
+    /**
+     * 换台但**复用当前 VLC 内核**：只换媒体源，surface / vout / MediaPlayer 全部沿用。
+     *
+     * 为什么这条路径快：VLC 换 media 不需要重建渲染输出，省掉「建 SurfaceView → 等布局 →
+     * attachViews → 建 vout → 初始化硬解器」这一整串（真机 1~2 秒）。而且 vout 不销毁，
+     * SurfaceView 里上一台的最后一帧会一直显示到新首帧覆盖，中间天然没有黑屏。
+     *
+     * 走这条路的条件由 [VlcFallbackPlayer.canSwitchInPlace] 判定（窗口尺寸必须没变）；
+     * 任何不满足都回退到 [startVlcFallbackNow] 的全新建路径。
+     */
+    private fun switchVlcInPlace(source: Source, codecLabel: String, frame: Bitmap?) {
+        val pm = playerManager
+        val fb = fallbackPlayer
+        if (pm == null || fb == null || !fb.canSwitchInPlace()) {
+            // 抓帧那一小会儿里内核被释放了，或者窗口尺寸变了：走全新建
+            frame?.recycle()
+            startVlcFallbackNow(source, codecLabel, null)
+            return
+        }
+
+        var handled = false
+
+        fun giveUp(reason: String) {
+            if (handled) return
+            handled = true
+            releaseVlcFallback()
+            playerViewRef?.visibility = View.VISIBLE
+            if (VlcFallbackPlayer.isLineFailure(reason) &&
+                playerManager?.switchToNextSourceAfterFallbackFailure() == true
+            ) {
+                pbLoading.visibility = View.VISIBLE
+                toast("这条线路软解卡住了，换线路重试")
+                return
+            }
+            pbLoading.visibility = View.GONE
+            playerManager?.continueWithoutAudio()
+            toast("$codecLabel 播放失败（$reason），已转为无声播放")
+            setStatus("$currentLineLabel · 播放失败，已无声播放", R.color.yellow)
+        }
+
+        // 新会话的回调链：复用内核时上一台那套 lambda 里的 handled 已经是 true，
+        // 不换掉的话新会话的 prepared / firstFrame 会被全部吞掉（画面一直盖着图）。
+        vlcPreparedCb = preparedCb@{
+            if (handled) return@preparedCb
+            fallbackTimeoutRunnable?.let { uiHandler.removeCallbacks(it) }
+            fallbackTimeoutRunnable = null
+            pbLoading.visibility = View.GONE
+            updateMiniPlayButton()
+            val decodeDesc = if (codecLabel == "全软解" || codecLabel == "全硬解") codecLabel else "${codecLabel}软解"
+            setStatus("$currentLineLabel · 播放中（$decodeDesc）", R.color.green)
+            // 复用换台也不采样了：全程 VLC 档的画幅在 play 之前就按窗口比例定稿，
+            // 出画即最终画面，再采样只会多一次无意义的重排。
+            holdSwitchFrame()
+            scheduleFirstFrameFallback()
+        }
+        vlcFirstFrameCb = firstFrameCb@{
+            if (handled) return@firstFrameCb
+            cancelFirstFrameFallback()
+            hideSwitchFrame(0L)
+        }
+        vlcFailedCb = { reason -> giveUp(reason) }
+        vlcRestartingCb = {
+            if (!handled) {
+                pbLoading.visibility = View.VISIBLE
+                setStatus("$currentLineLabel · 画面重排中…", R.color.yellow)
+                holdSwitchFrame()
+                scheduleFirstFrameFallback()
+            }
+        }
+
+        // 先贴旧画面，再换源：两步在同一帧里，用户看不到中间的空档
+        if (frame != null) showSwitchFrame(frame, fullBleed = playSettings.forceVlc)
+        pm.setSuspended(true)
+        playerViewRef?.visibility = View.GONE
+        pbLoading.visibility = View.VISIBLE
+        val audioDesc = when {
+            codecLabel == "全软解" || codecLabel == "全硬解" -> codecLabel
+            codecLabel.isBlank() || codecLabel == "音频" -> "音频"
+            else -> "$codecLabel 音频"
+        }
+        setStatus("$currentLineLabel · $audioDesc 切换中…", R.color.yellow)
+        // 抓不到帧时靠 vout 里残留的最后一帧顶着，同样排一道兜底防一直盖图
+        holdSwitchFrame()
+        scheduleFirstFrameFallback()
+
+        if (!fb.switchMedia(source.url)) {
+            // 从「判断可复用」到「真正切换」之间状态变了：退回全新建
+            startVlcFallbackNow(source, codecLabel, null)
+            return
+        }
+        // 复用路径的超时比全新建短：vout 已经在，正常几百毫秒就该出画；
+        // 拖到 12 秒才判失败，用户会一直盯着上一台的定格画面。
+        val timeout = Runnable { giveUp("启动超时") }
+        fallbackTimeoutRunnable = timeout
+        uiHandler.postDelayed(timeout, VLC_REUSE_START_TIMEOUT_MS)
+    }
+
     private fun startVlcFallbackNow(source: Source, codecLabel: String, frame: Bitmap?) {
         val pm = playerManager
         if (pm == null) {
@@ -2605,68 +2734,72 @@ class MainActivity : AppCompatActivity() {
             setStatus("$currentLineLabel · 音频编码不支持，已无声播放", R.color.yellow)
         }
 
-        val fallback = VlcFallbackPlayer(
-            this,
-            videoHost,
-            // 这个回调要幂等：横竖屏切换后内核会按新尺寸重建一次，重建完成同样会回调，
-            // 此时只需把转圈收掉、状态恢复成「播放中」，不能当成二次起播处理。
-            onPrepared = preparedCb@{
-                if (handled) return@preparedCb
-                fallbackTimeoutRunnable?.let { uiHandler.removeCallbacks(it) }
-                fallbackTimeoutRunnable = null
-                pbLoading.visibility = View.GONE
-                updateMiniPlayButton()
-                // 出画后再按轨道比例定一次画幅：软解频道以前完全不走比例判断，
-                // 手机上就一直留着左右黑边（这里补上，且与主内核同一套规则）。
-                // force：VLC 重建管线（转屏、卡死恢复）后是新实例，画幅要重灌一遍。
-                applyAspectCrop(silent = true, force = true)
-                // VLC 的 Playing 事件代表音视频轨都已解出来，这时候是真的有声音了。
-                // 全程 VLC 标记自带软/硬解字样，普通 MP2 场景才需要补「软解」。
-                val decodeDesc = if (codecLabel == "全软解" || codecLabel == "全硬解") audioDesc else "${audioDesc}软解"
-                setStatus("$currentLineLabel · 播放中（$decodeDesc）", R.color.green)
-                // 软解路径出画更慢，多等一会儿再采样黑边
-                scheduleAutoCrop(3_500L)
+        // 会话回调统一走字段：换台复用同一个内核时（switchMedia），新会话必须换成
+        // 自己的回调链。若像以前那样在构造时直接捕获局部变量，上一台的 handled 会一直
+        // 是 true，把新会话的 prepared / firstFrame / failed 全部吞掉。
+        vlcPreparedCb = preparedCb@{
+            if (handled) return@preparedCb
+            fallbackTimeoutRunnable?.let { uiHandler.removeCallbacks(it) }
+            fallbackTimeoutRunnable = null
+            pbLoading.visibility = View.GONE
+            updateMiniPlayButton()
+            // 出画后再按轨道比例定一次画幅：软解频道以前完全不走比例判断，
+            // 手机上就一直留着左右黑边（这里补上，且与主内核同一套规则）。
+            // force：VLC 重建管线（转屏、卡死恢复）后是新实例，画幅要重灌一遍。
+            applyAspectCrop(silent = true, force = true)
+            // VLC 的 Playing 事件代表音视频轨都已解出来，这时候是真的有声音了。
+            // 全程 VLC 标记自带软/硬解字样，普通 MP2 场景才需要补「软解」。
+            val decodeDesc = if (codecLabel == "全软解" || codecLabel == "全硬解") audioDesc else "${audioDesc}软解"
+            setStatus("$currentLineLabel · 播放中（$decodeDesc）", R.color.green)
+            // 软解路径出画更慢，多等一会儿再采样黑边
+            scheduleAutoCrop(3_500L)
+            if (playSettings.forceVlc) {
+                // 全程 VLC 档：Playing 只代表音视频轨已解出来，视频输出可能还在建、
+                // 首帧还没画上去。这里绝不能揭图 —— 一揭就是黑屏，这正是用户反馈的
+                // 「选中频道后黑屏 3 秒」。改由 onFirstFrame（vout 建立 + 首帧画上去）来揭。
+                // 同时排一道兜底：个别机器不回调 Vout，到点无论如何要揭，不能一直盖着。
+                holdSwitchFrame()
+                scheduleFirstFrameFallback()
+            } else {
+                // 自动档（1.96 行为）：原样按固定时长揭图，一行不改
+                hideSwitchFrame(switchFrameHoldMs())
+            }
+        }
+        vlcFirstFrameCb = firstFrameCb@{
+            if (handled) return@firstFrameCb
+            // 全程 VLC 档的画幅在 play() 之前就定稿了（横屏直接强制 DAR = 窗口比例），
+            // 首帧本身就是最终画面，所以这里不再等采样、立刻揭 —— 多压一帧都是在拖慢出画。
+            cancelFirstFrameFallback()
+            // 首帧已经画上去了，静止图可以直接淡出（淡出本身还有 200ms 过渡）。
+            hideSwitchFrame(0L)
+        }
+        vlcFailedCb = { reason -> giveUp(reason) }
+        vlcRestartingCb = {
+            if (!handled) {
+                pbLoading.visibility = View.VISIBLE
+                setStatus("$currentLineLabel · 画面重排中…", R.color.yellow)
+                // 重建期间 VLC 的画面会短暂消失/错位。静止图还在的话就继续盖着。
+                //
+                // 全程 VLC 档的重排是「改渲染缓冲去黑边」逼出来的，会真的重建整条管线
+                //（2–5 秒）。这段期间绝不能按固定时长揭图 —— 否则就是「画面一闪 + 几秒黑屏」。
+                // 这里保持盖住、不排揭图，交给重建完成后的 onFirstFrame 来揭。
                 if (playSettings.forceVlc) {
-                    // 全程 VLC 档：Playing 只代表音视频轨已解出来，视频输出可能还在建、
-                    // 首帧还没画上去。这里绝不能揭图 —— 一揭就是黑屏，这正是用户反馈的
-                    // 「选中频道后黑屏 3 秒」。改由 onFirstFrame（vout 建立 + 首帧画上去）来揭。
-                    // 同时排一道兜底：个别机器不回调 Vout，到点无论如何要揭，不能一直盖着。
                     holdSwitchFrame()
                     scheduleFirstFrameFallback()
                 } else {
-                    // 自动档（1.96 行为）：原样按固定时长揭图，一行不改
-                    hideSwitchFrame(switchFrameHoldMs())
+                    extendSwitchFrameHold(switchFrameHoldMs())
                 }
-            },
-            // 视频真正开始渲染了：此时揭掉静止图，揭开的那一帧就是视频画面，全程无黑屏。
-            onFirstFrame = firstFrameCb@{
-                if (handled) return@firstFrameCb
-                // 全程 VLC 档的画幅在 play() 之前就定稿了（横屏直接强制 DAR = 窗口比例），
-                // 首帧本身就是最终画面，所以这里不再等采样、立刻揭 —— 多压一帧都是在拖慢出画。
-                cancelFirstFrameFallback()
-                // 首帧已经画上去了，静止图可以直接淡出（淡出本身还有 200ms 过渡）。
-                hideSwitchFrame(0L)
-            },
-            onFailed = { reason -> giveUp(reason) },
-            // 横竖屏切换 / 画面比例变化时 VLC 要按新尺寸重建视频输出：
-            // 给个转圈提示，避免用户以为卡住了（重建约 0.5–1.5 秒）
-            onRestarting = {
-                if (!handled) {
-                    pbLoading.visibility = View.VISIBLE
-                    setStatus("$currentLineLabel · 画面重排中…", R.color.yellow)
-                    // 重建期间 VLC 的画面会短暂消失/错位。静止图还在的话就继续盖着。
-                    //
-                    // 全程 VLC 档的重排是「改渲染缓冲去黑边」逼出来的，会真的重建整条管线
-                    //（2–5 秒）。这段期间绝不能按固定时长揭图 —— 否则就是「画面一闪 + 几秒黑屏」。
-                    // 这里保持盖住、不排揭图，交给重建完成后的 onFirstFrame 来揭。
-                    if (playSettings.forceVlc) {
-                        holdSwitchFrame()
-                        scheduleFirstFrameFallback()
-                    } else {
-                        extendSwitchFrameHold(switchFrameHoldMs())
-                    }
-                }
-            },
+            }
+        }
+
+        val fallback = VlcFallbackPlayer(
+            this,
+            videoHost,
+            // 全部转给当前会话的回调（见上面 vlcPreparedCb 那段注释）
+            onPrepared = { vlcPreparedCb?.invoke() },
+            onFirstFrame = { vlcFirstFrameCb?.invoke() },
+            onFailed = { reason -> vlcFailedCb?.invoke(reason) },
+            onRestarting = { vlcRestartingCb?.invoke() },
             // 与 Exo 侧的「直播延迟」同量级：用户把这个值调大后，两条内核都要跟着变厚，
             // 否则同一频道换内核就换了一套缓冲表现，用户会觉得「一会儿稳一会儿卡」。
             networkCachingMs = vlcCachingMs(),
@@ -2709,6 +2842,11 @@ class MainActivity : AppCompatActivity() {
     private fun releaseVlcFallback() {
         fallbackTimeoutRunnable?.let { uiHandler.removeCallbacks(it) }
         fallbackTimeoutRunnable = null
+        // 会话回调一并断掉：内核已销毁，迟到的回调不该再改界面状态
+        vlcPreparedCb = null
+        vlcFirstFrameCb = null
+        vlcRestartingCb = null
+        vlcFailedCb = null
         fallbackPlayer?.release()
         fallbackPlayer = null
         // 内核都放掉了，那张静止图留着就是冻住的画面，必须一起收掉
@@ -3845,14 +3983,22 @@ private const val SWITCH_FRAME_FADE_MS = 200L
 private const val VLC_FIRST_FRAME_TIMEOUT_MS = 6_000L
 
 /**
- * 全程 VLC 档的直播缓存厚度（毫秒）。VLC 的开播要等缓存攒够，所以这个值直接
- * 决定「点开频道多久出画」：8 秒缓存 ≈ 先等一两秒，1.5 秒 ≈ 半秒级开播。
+ * 全程 VLC 档「换台复用内核」的启动超时。
  *
- * 取 1.5 秒：起播只等这么厚，换来「点开就出画」；代价是弱网源更容易在播放中补缓冲
+ * 复用路径不重建 surface/vout/MediaPlayer，正常只要几百毫秒；给 8 秒是留给弱网源
+ * 拉首个分片。超过还没出画就按失败处理（换线或降级无声），不能一直停在旧画面上。
+ */
+private const val VLC_REUSE_START_TIMEOUT_MS = 8_000L
+
+/**
+ * 全程 VLC 档的直播缓存厚度（毫秒）。VLC 的开播要等缓存攒够，所以这个值直接
+ * 决定「点开频道多久出画」：8 秒缓存 ≈ 先等一两秒，1.2 秒 ≈ 半秒级开播。
+ *
+ * 取 1.2 秒：起播只等这么厚，换来「点开就出画」；代价是弱网源更容易在播放中补缓冲
  * （用户已明确「线路质量差的可以除外」）。用户自己把「直播延迟」调大时以用户为准，
  * 那个值更稳、也更厚，不受这里影响。
  */
-private const val VLC_FAST_CACHING_MS = 1_500
+private const val VLC_FAST_CACHING_MS = 1_200
 
 
 /**
