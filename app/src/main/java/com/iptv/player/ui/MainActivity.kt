@@ -157,6 +157,12 @@ class MainActivity : AppCompatActivity() {
      * 按键或触摸一下屏幕再唤出（见 showOverlay / hideOverlay）。
      */
     private val overlayHideRunnable = Runnable { hideOverlay() }
+    /**
+     * TV 播放页底部状态栏（焦点/节目/线路那一排字）的自动收起定时器。
+     * 与顶部条分开计时：用户要的是「进直播 5 秒后收掉」，且播放中的缓冲/换线
+     * 文案更新不应该把这排字反复唤出来。
+     */
+    private val tvStatusHideRunnable = Runnable { hideTvStatusBar() }
     /** 顶部信息条当前是否处于「显示」状态 */
     private var overlayVisible = true
     /** 节目单浮层只短暂显示，避免长时间盖住画面 */
@@ -639,6 +645,9 @@ class MainActivity : AppCompatActivity() {
             base,
             base + (if (tv) 0 else resources.getDimensionPixelSize(R.dimen.phone_nav_height)) + statusH
         )
+        // 布局刷新（设置变更/切页）若发生在播放中，上面会把它重新设为 VISIBLE；
+        // 这里重新计一次 5 秒，避免这排字从此一直留在画面上。
+        if (tv && pagePlayer.visibility == View.VISIBLE) showTvStatusBar()
     }
 
     /** 布局切换前记录正在看的频道，返回播放页时按设计图回到原来的频道位置 */
@@ -705,6 +714,7 @@ class MainActivity : AppCompatActivity() {
     private fun showMinePage() {
         pageList.visibility = View.GONE
         pageMine.visibility = View.VISIBLE
+        uiHandler.removeCallbacks(tvStatusHideRunnable)
         tvStatusBar.visibility = View.GONE   // 设计图底部状态栏属于直播频道页
         updateNavSelection()                  // 「我的」胶囊标记为当前页，和遥控器焦点分开显示
     }
@@ -786,7 +796,10 @@ class MainActivity : AppCompatActivity() {
         }
         // 顶部信息条收起后，按任意键先把它唤出来（并重新开始计时），再照常处理这次按键。
         // 这样「按一下 → 看见返回/换源」的直觉成立，也不用专门加一个「显示菜单」键。
-        if (event.action == KeyEvent.ACTION_DOWN) showOverlay()
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            showOverlay()
+            showTvStatusBar()
+        }
         // TV 播放页：左键返回列表，右键切换当前频道的下一条线路。
         // 手机端完全不拦截方向键左右，保持原有焦点导航与按钮行为不变。
         if (isTvUi() && (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
@@ -873,7 +886,10 @@ class MainActivity : AppCompatActivity() {
         if (::liveSwipe.isInitialized && pagePlayer.visibility == View.VISIBLE) {
             liveSwipe.onTouchEvent(event)
             // 触摸一下就把顶部信息条唤回来（音量/状态/返回按钮都在里面）
-            if (event.actionMasked == MotionEvent.ACTION_DOWN) showOverlay()
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                showOverlay()
+                showTvStatusBar()
+            }
         }
         return super.dispatchTouchEvent(event)
     }
@@ -2786,6 +2802,29 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
+    /**
+     * TV 播放页底部那一排字（频道/节目/线路）显示出来，并给 5 秒后自动收起计时。
+     *
+     * 只由「进入直播」和「用户按了键/摸了屏」调用，刻意不挂在 setStatus 上：
+     * 播放中的缓冲、换线、信号恢复都会刷状态文案，如果跟着一起唤出，
+     * 用户就会看到这排字一遍遍弹出来。
+     */
+    private fun showTvStatusBar() {
+        uiHandler.removeCallbacks(tvStatusHideRunnable)
+        if (!isTvUi() || pagePlayer.visibility != View.VISIBLE || pageMine.visibility == View.VISIBLE) {
+            tvStatusBar.visibility = View.GONE
+            return
+        }
+        tvStatusBar.visibility = View.VISIBLE
+        uiHandler.postDelayed(tvStatusHideRunnable, TV_STATUS_HIDE_MS)
+    }
+
+    /** 收起底部那排字。用 INVISIBLE 保留占位，避免浮层位置变化引起画面重排。 */
+    private fun hideTvStatusBar() {
+        if (!isTvUi() || pagePlayer.visibility != View.VISIBLE) return
+        tvStatusBar.visibility = View.INVISIBLE
+    }
+
     private fun showPlayerPage() {
         pageList.visibility = View.GONE
         pageMine.visibility = View.GONE
@@ -2805,11 +2844,14 @@ class MainActivity : AppCompatActivity() {
         updateKeyHints()
         // 每次进播放页都从「看得见」开始，几秒后再淡出
         showOverlay()
+        // TV 底部那排字单独计 5 秒（不跟着顶部条的 4.5 秒走）
+        showTvStatusBar()
     }
 
     private fun closePlayer() {
         uiHandler.removeCallbacks(pickerLongPressRunnable)
         uiHandler.removeCallbacks(overlayHideRunnable)
+        uiHandler.removeCallbacks(tvStatusHideRunnable)
         // 退出时把顶部信息条复位成可见，下次进来不会看到一片空白
         topPanel.animate().cancel()
         topPanel.alpha = 1f
@@ -3297,6 +3339,8 @@ private const val AUTO_CROP_RETRY_MS = 1_300L
 private const val MAX_AUTO_CROP_TRIES = 6
 /** 播放页顶部信息条：最后一次操作后多久自动淡出（毫秒） */
 private const val OVERLAY_AUTO_HIDE_MS = 4_500L
+/** TV 播放页底部状态栏：进直播/按一下之后多久自动收起（毫秒） */
+private const val TV_STATUS_HIDE_MS = 5_000L
 
 /**
  * 换内核时那层「旧画面静止图」，在 VLC 出首帧之后再压多久才淡出。
