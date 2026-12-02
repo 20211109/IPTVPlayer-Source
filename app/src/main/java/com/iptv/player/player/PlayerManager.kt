@@ -625,17 +625,19 @@ class PlayerManager(
     }
 
     /** 读取当前视频轨 mime，用于解码失败时确认是否 HEVC */
-    private fun currentVideoMime(): String? = try {
-        for (group in player.currentTracks.groups) {
-            if (group.type != C.TRACK_TYPE_VIDEO) continue
-            for (i in 0 until group.length) {
-                val mime = group.getTrackFormat(i).sampleMimeType
-                if (!mime.isNullOrBlank()) return mime
+    private fun currentVideoMime(): String? {
+        return try {
+            for (group in player.currentTracks.groups) {
+                if (group.type != C.TRACK_TYPE_VIDEO) continue
+                for (i in 0 until group.length) {
+                    val mime = group.getTrackFormat(i).sampleMimeType
+                    if (!mime.isNullOrBlank()) return mime
+                }
             }
+            null
+        } catch (t: Throwable) {
+            null
         }
-        null
-    } catch (t: Throwable) {
-        null
     }
 
     /** 解码器类错误码：初始化失败 / 超出能力 / 格式不支持 */
