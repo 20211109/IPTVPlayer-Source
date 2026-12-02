@@ -1817,6 +1817,10 @@ class MainActivity : AppCompatActivity() {
         pm.onAudioFallback = { source, codec ->
             runOnUiThread { startVlcFallback(source, codec) }
         }
+        // HEVC（H.265）视频轨 Exo 解不了时：交给 VLC 内核解码，音频保持正常。
+        pm.onVideoFallback = { source, codec ->
+            runOnUiThread { startVlcFallback(source, codec, isVideo = true) }
+        }
         pm.onReconnecting = { attempt ->
             runOnUiThread {
                 setStatus("$currentLineLabel · 信号恢复中（第 $attempt 次，不换台）", R.color.yellow)
@@ -2280,7 +2284,11 @@ class MainActivity : AppCompatActivity() {
      *
      * @param codecLabel 识别到的音频编码（AC-3、MP2…），仅用于状态提示
      */
-    private fun startVlcFallback(source: Source, codecLabel: String = "音频") {
+    private fun startVlcFallback(
+        source: Source,
+        codecLabel: String = "音频",
+        isVideo: Boolean = false
+    ) {
         // 先抓一帧旧画面，再往下走：Exo 一 stop 它的 surface 就黑，而 VLC 从建 SurfaceView
         // 到出首帧还要 1~2 秒，这段黑洞就是「切软解黑屏一下」。抓帧是异步的（PixelCopy），
         // 但只有一帧的工夫（约 16~50ms），Exo 在这期间照常播放，用户看不出来。
@@ -2293,7 +2301,7 @@ class MainActivity : AppCompatActivity() {
                 bmp?.recycle()
                 return@captureSwitchFrame
             }
-            startVlcFallbackNow(source, codecLabel, bmp)
+            startVlcFallbackNow(source, codecLabel, bmp, isVideo)
         }
     }
 
@@ -2303,7 +2311,12 @@ class MainActivity : AppCompatActivity() {
      * @param frame 切换前抓到的最后一帧；null 表示这台设备抓不到（API<24、不支持 PixelCopy、
      *              自定义缩放模式），此时行为与旧版完全一致，只是少了那层遮挡。
      */
-    private fun startVlcFallbackNow(source: Source, codecLabel: String, frame: Bitmap?) {
+    private fun startVlcFallbackNow(
+        source: Source,
+        codecLabel: String,
+        frame: Bitmap?,
+        isVideo: Boolean = false
+    ) {
         val pm = playerManager
         if (pm == null) {
             frame?.recycle()
@@ -2320,9 +2333,14 @@ class MainActivity : AppCompatActivity() {
         pm.setSuspended(true)
         playerViewRef?.visibility = View.GONE
         pbLoading.visibility = View.VISIBLE
-        // 编码名缺失时（例如解码失败路径拿不到轨道信息）避免出现「音频 音频」的重复文案
-        val audioDesc = if (codecLabel.isBlank() || codecLabel == "音频") "音频" else "$codecLabel 音频"
-        setStatus("$currentLineLabel · $audioDesc，兼容内核启动中…", R.color.yellow)
+        // 编码名缺失时避免出现「音频 音频」「H.265 H.265」的重复文案。
+        // 视频兜底用「H.265 视频」，音频兜底保持原来的「AC-3 音频」等文案不变。
+        val reasonDesc = if (isVideo) {
+            if (codecLabel.isBlank()) "H.265 视频" else "$codecLabel 视频"
+        } else {
+            if (codecLabel.isBlank() || codecLabel == "音频") "音频" else "$codecLabel 音频"
+        }
+        setStatus("$currentLineLabel · $reasonDesc，兼容内核启动中…", R.color.yellow)
 
         var handled = false
 
@@ -2345,11 +2363,18 @@ class MainActivity : AppCompatActivity() {
                 return
             }
 
-            // ② 所有线路的软解都失败过，才降级：保留画面、放弃声音
+            // ② 所有线路的软解都失败过，才降级回主内核。
             pbLoading.visibility = View.GONE
-            playerManager?.continueWithoutAudio()
-            toast("${audioDesc}软解失败（$reason），已转为无声播放")
-            setStatus("$currentLineLabel · 音频编码不支持，已无声播放", R.color.yellow)
+            if (isVideo) {
+                // HEVC 视频兜底失败：声音本来正常，回到 Exo 时恢复音轨，不能按音频失败处理。
+                playerManager?.continueWithoutAudio(false)
+                toast("$reasonDesc 解码失败（$reason），已回到主内核播放")
+                setStatus("$currentLineLabel · H.265 解码不可用，已回到主内核", R.color.yellow)
+            } else {
+                playerManager?.continueWithoutAudio()
+                toast("$reasonDesc 软解失败（$reason），已转为无声播放")
+                setStatus("$currentLineLabel · 音频编码不支持，已无声播放", R.color.yellow)
+            }
         }
 
         val fallback = VlcFallbackPlayer(
@@ -2368,7 +2393,8 @@ class MainActivity : AppCompatActivity() {
                 // force：VLC 重建管线（转屏、卡死恢复）后是新实例，画幅要重灌一遍。
                 applyAspectCrop(silent = true, force = true)
                 // VLC 的 Playing 事件代表音视频轨都已解出来，这时候是真的有声音了
-                setStatus("$currentLineLabel · 播放中（${audioDesc}软解）", R.color.green)
+                val playingDesc = if (isVideo) "$reasonDesc 解码" else "$reasonDesc 软解"
+                setStatus("$currentLineLabel · 播放中（$playingDesc）", R.color.green)
                 // 首帧已经出来了，但先别急着揭掉那张静止图：setVideoScale 是异步下发，
                 // Playing 后 400ms / 1200ms 还有重试，画幅可能在这期间才真正生效。
                 // 多盖这一会儿，就把「画面上下拉一下」藏在了静止画面后面。

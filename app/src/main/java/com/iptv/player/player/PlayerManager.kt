@@ -197,6 +197,8 @@ class PlayerManager(
     private val fallbackTriedIndices = mutableSetOf<Int>()
     /** 当前频道是否已经因音频编码不支持（如 MP2）而回退为无声播放 */
     private var audioCompatApplied = false
+    /** 当前线路是否已经因 HEVC（H.265）视频解码不支持而交给 VLC 兜底 */
+    private var videoFallbackApplied = false
     /** 用户在设置里强制「仅视频、关闭音频」 */
     private var videoOnlyRequested = false
     /** 当前线路对象：音频兼容回退时界面需要 URL 去启动兜底内核 */
@@ -233,6 +235,13 @@ class PlayerManager(
      * 若界面没有接管（未注册回调），playerManager 会自动退化为无声播放。
      */
     var onAudioFallback: ((Source, String) -> Unit)? = null
+
+    /**
+     * HEVC（H.265）视频轨解码不支持时回调，界面据此把当前线路交给 VLC 内核。
+     * VLC 自带 FFmpeg 可解 HEVC，硬解不可用时自动退回软解；音频保持正常。
+     * 参数：当前线路 / 视频编码名（H.265）。
+     */
+    var onVideoFallback: ((Source, String) -> Unit)? = null
 
     /** 网络恢复监听：WiFi 断开重连、切网后立刻接上直播，不用等看门狗超时 */
     private var connectivityManager: android.net.ConnectivityManager? = null
@@ -462,7 +471,14 @@ class PlayerManager(
              * 所以设备自带 MP2/AC-3 硬解的盒子（小米盒子 4 等）不会被误切到 VLC。
              */
             override fun onTracksChanged(tracks: Tracks) {
-                if (suspended || audioCompatApplied || videoOnlyRequested || !audioCompatOn) return
+                if (suspended) return
+                // HEVC（H.265）视频轨被 Exo 判定不支持时，直接交给 VLC：
+                // VLC 自带 FFmpeg 可解 HEVC，硬解不可用会自动退回软解；音频保持正常。
+                // 这一路判断与音频兼容独立，不能因音频已回退就漏掉。
+                if (!videoFallbackApplied && hasUnsupportedHevcTrack(tracks)) {
+                    if (triggerVideoFallback(currentSource)) return
+                }
+                if (audioCompatApplied || videoOnlyRequested || !audioCompatOn) return
                 val info = try {
                     AudioCodecSupport.inspect(tracks)
                 } catch (t: Throwable) {
@@ -500,6 +516,14 @@ class PlayerManager(
                 if (missingSegment && hasEverPlayed) {
                     recoverFromMissingSegment(now)
                     return
+                }
+
+                // HEVC 视频解码失败（含 10bit/高码率超出盒子硬解能力）：交给 VLC，
+                // 它会在硬解不可用时自动退回 FFmpeg 软解。先于音频判断，避免被误判为音频错误。
+                if (!videoFallbackApplied && isVideoDecodeErrorCode(code) &&
+                    isHevcMime(currentVideoMime())
+                ) {
+                    if (triggerVideoFallback(currentSource)) return
                 }
 
                 // 音频编码设备不支持（典型：只有 MP3 解码器、没有 MP2 解码器）：
@@ -575,6 +599,61 @@ class PlayerManager(
         }
         val text = (error.message ?: "").lowercase()
         return text.contains("404")
+    }
+
+    /** HEVC 与 H.265 是同一编码；Media3 的标准 mime 是 video/hevc，个别源写成 video/h265 */
+    private fun isHevcMime(mime: String?): Boolean {
+        if (mime.isNullOrBlank()) return false
+        return mime.equals("video/hevc", ignoreCase = true) ||
+            mime.equals("video/h265", ignoreCase = true)
+    }
+
+    /** 视频轨是否被 Exo 明确判定为不支持（支持时不触发兜底，避免影响正常 HEVC 频道） */
+    private fun hasUnsupportedHevcTrack(tracks: Tracks): Boolean {
+        for (group in tracks.groups) {
+            if (group.type != C.TRACK_TYPE_VIDEO || group.isSupported) continue
+            for (i in 0 until group.length) {
+                val mime = try {
+                    group.getTrackFormat(i).sampleMimeType
+                } catch (t: Throwable) {
+                    null
+                }
+                if (isHevcMime(mime)) return true
+            }
+        }
+        return false
+    }
+
+    /** 读取当前视频轨 mime，用于解码失败时确认是否 HEVC */
+    private fun currentVideoMime(): String? = try {
+        for (group in player.currentTracks.groups) {
+            if (group.type != C.TRACK_TYPE_VIDEO) continue
+            for (i in 0 until group.length) {
+                val mime = group.getTrackFormat(i).sampleMimeType
+                if (!mime.isNullOrBlank()) return mime
+            }
+        }
+        null
+    } catch (t: Throwable) {
+        null
+    }
+
+    /** 解码器类错误码：初始化失败 / 超出能力 / 格式不支持 */
+    private fun isVideoDecodeErrorCode(code: Int): Boolean =
+        code == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+            code == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ||
+            code == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+
+    /**
+     * 把当前线路交给 VLC 解码 HEVC。
+     * 与音频兜底完全独立：不关闭 Exo 音轨，VLC 接管后音频由 FFmpeg 正常解码。
+     */
+    private fun triggerVideoFallback(source: Source?): Boolean {
+        if (videoFallbackApplied || source == null) return false
+        val fallback = onVideoFallback ?: return false
+        videoFallbackApplied = true
+        fallback.invoke(source, "H.265")
+        return true
     }
 
     /**
@@ -689,13 +768,15 @@ class PlayerManager(
     }
 
     /**
-     * 兜底内核也失败时调用：放弃声音，回到 Exo 以「仅视频」方式播放当前线路。
+     * 兜底内核也失败时调用：回到 Exo 主内核继续播当前线路。
+     * disableAudio=true 保持无声（音频兜底失败时的旧行为）；
+     * disableAudio=false 恢复音轨（HEVC 视频兜底失败时用，视频解不了但声音正常）。
      * 同时标记 audioCompatApplied，避免再次触发回退形成死循环。
      */
-    fun continueWithoutAudio() {
+    fun continueWithoutAudio(disableAudio: Boolean = true) {
         suspended = false
         audioCompatApplied = true
-        applyAudioEnabled(false)
+        applyAudioEnabled(!disableAudio)
         lastProgressPositionMs = 0L
         lastProgressAtMs = 0L
         freezeRecoveries = 0
@@ -1034,6 +1115,7 @@ class PlayerManager(
         // 切源即恢复 Exo 正常工作（若此前被兜底内核挂起），并给音频兼容一次重新判断的机会
         suspended = false
         audioCompatApplied = false
+        videoFallbackApplied = false
         lastSwitchTimeMs = System.currentTimeMillis()
 
         val builder = MediaItem.Builder().setUri(source.url)
