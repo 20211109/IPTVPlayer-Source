@@ -1777,8 +1777,8 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             },
-            windowMs = playSettings.stallWindowS.coerceIn(5, 60) * 1000L,
-            stallCountThreshold = playSettings.stallCount.coerceIn(2, 10),
+            windowMs = playSettings.stallWindowS.coerceIn(1, 60) * 1000L,
+            stallCountThreshold = playSettings.stallCount.coerceIn(1, 10),
             cooldownMs = playSettings.stallCooldownS.coerceIn(3, 60) * 1000L,
             // 用户主动暂停时不算卡顿，避免暂停久了被自动换线
             isPaused = { !pm.player.playWhenReady }
@@ -3023,8 +3023,8 @@ class MainActivity : AppCompatActivity() {
         vRefreshResult.text = sourceRefreshLastResult
 
         // 数值项：选中后按确定弹数字键盘，确认才写入 tag/text
-        bindNumberField(vWindow, "卡顿统计窗口", playSettings.stallWindowS, 5, 60, " 秒")
-        bindNumberField(vCount, "窗口内卡顿几次后切源", playSettings.stallCount, 2, 10, " 次")
+        bindNumberField(vWindow, "卡顿统计窗口", playSettings.stallWindowS, 1, 60, " 秒")
+        bindNumberField(vCount, "窗口内卡顿几次后切源", playSettings.stallCount, 1, 10, " 次")
         bindNumberField(vCooldown, "切源冷却", playSettings.stallCooldownS, 3, 60, " 秒")
         bindNumberField(vRetry, "连续失败重试上限", playSettings.maxRetry, 1, 20, " 次")
         bindNumberField(vBufMin, "最小缓冲", playSettings.bufferMinS, 5, 60, " 秒")

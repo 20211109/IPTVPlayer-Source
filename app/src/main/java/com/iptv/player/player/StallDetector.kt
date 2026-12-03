@@ -49,6 +49,16 @@ class StallDetector(
     /** 当前是否停在缓冲态：硬卡死定时器据此决定要不要继续观察 */
     private var buffering = false
 
+    /**
+     * 单次缓冲算不算一次卡顿的实际门槛。
+     *
+     * 用户可以把统计窗口调到 1 秒级（设置里已放开下限）。若门槛仍是固定的 1.5 秒，
+     * 窗口内永远攒不出一次卡顿，「统计窗口」就成了摆设。这里让门槛跟着窗口收缩，下限 300 毫秒：
+     * 窗口 ≥ 4.5 秒时仍是原来的 1.5 秒，老配置行为完全不变。
+     */
+    private val effectiveMinStallMs: Long =
+        minStallMs.coerceAtMost((windowMs / 3).coerceAtLeast(300L))
+
     private val hardStallCheck = object : Runnable {
         override fun run() {
             if (!buffering || bufferStartedAt <= 0L) return
@@ -87,7 +97,7 @@ class StallDetector(
                 buffering = false
                 handler.removeCallbacks(hardStallCheck)
                 wasPlaying = true
-                if (bufferedMs >= minStallMs) recordStall(now)
+                if (bufferedMs >= effectiveMinStallMs) recordStall(now)
             }
             Player.STATE_BUFFERING -> {
                 if (isPaused()) {
@@ -161,6 +171,11 @@ class StallDetector(
      *             false = 间歇卡顿恢复，累计到阈值才触发。
      */
     private fun recordStall(now: Long, hard: Boolean = false) {
+        // 先按窗口剔除过期记录：窗口被调短后，很久以前那次卡顿不能继续算进「窗口内次数」，
+        // 否则窗口设多短都不影响判定，等于设置失效。
+        while (stallTimestamps.isNotEmpty() && now - stallTimestamps.first() > windowMs) {
+            stallTimestamps.removeFirst()
+        }
         stallTimestamps.addLast(now)
         val reached = hard || stallTimestamps.size >= stallCountThreshold
         if (!reached) return

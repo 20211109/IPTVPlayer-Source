@@ -35,6 +35,14 @@
             <TextView android:id="@+id/vCooldown" style="@style/SettingValue" />
         </LinearLayout>
 
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textSize="12sp"
+            android:textColor="@color/text_secondary"
+            android:text="窗口越短越严格：必须在更短时间内凑满设定次数才换线。想换得更快，就缩短窗口并把次数调少（次数设 1 = 单次卡顿即换，仍受切源冷却约束）。" />
+
         <!-- 连续失败重试上限 -->
         <LinearLayout style="@style/SettingRow">
             <TextView style="@style/SettingLabel" android:text="连续失败重试上限" />
