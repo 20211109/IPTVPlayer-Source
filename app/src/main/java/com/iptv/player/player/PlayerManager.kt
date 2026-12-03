@@ -60,8 +60,14 @@ class PlayerManager(
 ) {
 
     companion object {
-        /** 起播失败时，两次换线路之间的最小间隔 */
-        private const val SWITCH_ERROR_COOLDOWN_MS = 4000L
+        /**
+         * 起播阶段给每条线路的最短起播窗口下限。
+         *
+         * 实际窗口取 `max(该值, 设置里的「切源冷却」)`。此前这里写死 4 秒，
+         * 而一条新线路从建连、拉清单、攒首帧通常要 5~10 秒：源 2 还没出画就被
+         * 一次可恢复错误切走，于是「自动换源永远播不了、手动切过去却能播」。
+         */
+        private const val MIN_STARTUP_GRACE_MS = 8_000L
         /** 距上次重连超过该时长，视为新一轮观看，重置重连次数 */
         private const val RECONNECT_RESET_WINDOW_MS = 60_000L
         /** 分片 404 的计数窗口：窗口内连续出现才逐级升级恢复方式 */
@@ -275,6 +281,8 @@ class PlayerManager(
     // 错误节流：source error 会连续触发，冷却期内只上报一次，避免 toast 疯狂闪烁
     private var lastErrorReportMs = 0L
     private var lastErrorSwitchMs = 0L
+    /** 当前线路开始起播的时刻：用来判断它是否已经拿到足够的起播窗口 */
+    private var sourceStartAtMs = 0L
     /** 播放中的偶发分片 404：先静默回直播点恢复，连续多次则强制刷新播放列表 */
     private var silent404Count = 0
     private var lastSilent404Ms = 0L
@@ -576,15 +584,29 @@ class PlayerManager(
                     countedFailureSourceIndex = currentSourceIndex
                     consecutiveFailures++
                 }
-                if (consecutiveFailures >= maxRetry) {
+                // 熔断必须同时满足「失败次数到上限」和「所有线路都已试过」：
+                // 只要还有线路没轮到，就继续换，绝不提前判「全部失败」——
+                // 否则第一条线路的几次错误就能把额度吃光，用户看到「所有线路均无法播放」，
+                // 手动切到第二条却能播。遍历上限由 switchToNextSource 内部的 2 轮机制兜底。
+                val allSourcesTried = currentChannel?.let { ch ->
+                    ch.sources.isNotEmpty() && ch.sources.indices.all { it in triedIndices }
+                } ?: false
+                if (consecutiveFailures >= maxRetry && allSourcesTried) {
                     givenUp = true
-                    onGiveUp?.invoke("所有线路均无法播放，请检查网络或直播源")
+                    val total = currentChannel?.sources?.size ?: 0
+                    onGiveUp?.invoke("所有线路均无法播放（已试 $total 条），请检查网络或直播源")
                     return
                 }
-                // 真实冷却：lastErrorSwitchMs 初始为 0 时必须跳过冷却判断，
-                // 否则第一次错误反而会因为「now - 0 >= 4000」而立即切源。
-                if (lastErrorSwitchMs > 0L && now - lastErrorSwitchMs < SWITCH_ERROR_COOLDOWN_MS) {
-                    return
+                // 换线时机要区分错误性质：
+                //  - 403/404/410、文件不存在 = 这条线路本身不可用，换源才有意义 → 立即切；
+                //  - 超时、分片错误、解析失败这类可恢复错误 → 先给当前线路完整起播窗口。
+                //
+                // 此前这里统一写死 4 秒冷却就切走，而一条新线路建连+拉清单+攒首帧通常要
+                // 5~10 秒，源 2 还没出画就被切走，于是出现「自动换源提示所有线路无法播放、
+                // 手动切到第二条却能播」——手动切过去没人催它，它自己就出画了。
+                if (!isFatalSourceError(error)) {
+                    val grace = maxOf(MIN_STARTUP_GRACE_MS, switchCooldownMs)
+                    if (sourceStartAtMs > 0L && now - sourceStartAtMs < grace) return
                 }
                 lastErrorSwitchMs = now
                 if (!switchToNextSource(force = true)) {
@@ -614,6 +636,29 @@ class PlayerManager(
         }
         val text = (error.message ?: "").lowercase()
         return text.contains("404")
+    }
+
+    /**
+     * 该错误是否说明「这条线路本身不可用」，从而值得立刻换源。
+     *
+     * 只认明确的 HTTP 状态：403（拒绝/防盗链）、404（地址失效）、410（已删除），
+     * 以及 Media3 的「文件不存在」。超时、连接被重置、分片解析失败都可能是瞬时抖动，
+     * 不在此列 —— 那些要先给线路完整起播窗口，否则会把本可播的源误杀。
+     */
+    private fun isFatalSourceError(error: PlaybackException): Boolean {
+        val code = error.errorCode
+        if (code == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND) return true
+        if (code != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) return false
+        var cause: Throwable? = error.cause
+        var depth = 0
+        while (cause != null && depth++ < 12) {
+            val respCode = try {
+                cause.javaClass.getMethod("getResponseCode").invoke(cause) as? Int
+            } catch (e: Exception) { null }
+            if (respCode == 403 || respCode == 404 || respCode == 410) return true
+            cause = cause.cause
+        }
+        return false
     }
 
     /** HEVC 与 H.265 是同一编码；Media3 的标准 mime 是 video/hevc，个别源写成 video/h265 */
@@ -1139,6 +1184,10 @@ class PlayerManager(
         audioCompatApplied = false
         videoFallbackApplied = false
         lastSwitchTimeMs = System.currentTimeMillis()
+        // 每条线路从这一刻开始计算自己的起播窗口；同时把「上次换线时间」归到此刻，
+        // 避免上一条线路的冷却/节流结论直接套到新线路上。
+        sourceStartAtMs = lastSwitchTimeMs
+        lastErrorSwitchMs = lastSwitchTimeMs
 
         val builder = MediaItem.Builder().setUri(source.url)
         // 地址里带 m3u8 就直接按 HLS 解析，避免被当成普通文件去下载
@@ -1270,7 +1319,7 @@ class PlayerManager(
             onStartTimeoutSwitched?.invoke()
         } else if (!givenUp) {
             givenUp = true
-            onGiveUp?.invoke("所有线路均无响应，请检查网络或直播源")
+            onGiveUp?.invoke("所有线路均无响应（已试 ${channel.sources.size} 条），请检查网络或直播源")
         }
     }
 
