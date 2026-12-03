@@ -280,6 +280,16 @@ class PlayerManager(
     private var lastSilent404Ms = 0L
     private var lastSilent404RecoverMs = 0L
     private var consecutiveFailures = 0
+    /**
+     * 已经计入本次失败连击的线路下标。
+     *
+     * 关键：同一条线路在起播阶段会连续抛多次错（HLS 清单重试、分片 2004/404 都会
+     * 各自回调一次 onPlayerError）。旧代码每回调一次就 consecutiveFailures++，
+     * 默认上限 6 次时，第一条线路就能把额度耗尽并直接判「所有线路均无法播放」，
+     * 而第二条线路根本还没轮到 —— 用户手动切到第二条却能播，就是这个原因。
+     * 这里保证「一条线路在本轮里只算一次失败」，让每条线路都拿到公平的起播机会。
+     */
+    private var countedFailureSourceIndex = -1
     private var givenUp = false
     var maxRetry: Int = 6
 
@@ -440,6 +450,7 @@ class PlayerManager(
                 if (state == Player.STATE_READY && player.playWhenReady) {
                     hasEverPlayed = true
                     consecutiveFailures = 0
+                    countedFailureSourceIndex = -1
                     silent404Count = 0
                     // 画面已出来：延迟检查音轨是否可用，覆盖「不报错但没声音」的场景
                     scheduleAudioCheck()
@@ -558,7 +569,13 @@ class PlayerManager(
                 // 解码失败、音轨初始化失败属于设备能力问题，换源同样播不了。
                 if (code !in 2000..3999) return
 
-                consecutiveFailures++
+                // 按「线路」计数而不是按「错误回调」计数：同一条线路连续报多次错只算一次失败。
+                // 否则第一条线路的几次 HLS/分片错误就能在换到第二条之前触发熔断，
+                // 出现「自动换源提示所有线路无法播放、手动切第二条却能播」的矛盾。
+                if (countedFailureSourceIndex != currentSourceIndex) {
+                    countedFailureSourceIndex = currentSourceIndex
+                    consecutiveFailures++
+                }
                 if (consecutiveFailures >= maxRetry) {
                     givenUp = true
                     onGiveUp?.invoke("所有线路均无法播放，请检查网络或直播源")
@@ -860,6 +877,7 @@ class PlayerManager(
         fallbackTriedIndices.clear()
         startupRounds = 0
         consecutiveFailures = 0
+        countedFailureSourceIndex = -1
         givenUp = false
         // 新频道重新给音频一次机会：上一条频道因 MP2/AC3 不支持而降级的「无声播放」不延续
         audioCompatApplied = false
@@ -906,6 +924,8 @@ class PlayerManager(
             if (startupRounds >= MAX_STARTUP_ROUNDS) return false
             startupRounds++
             triedIndices.clear()
+            // 新一轮：每条线路重新获得一次失败计数，避免上一轮的结论挡住重试
+            countedFailureSourceIndex = -1
             ranked = channel.sources.indices
                 .filter { it != currentSourceIndex }
                 .ifEmpty { channel.sources.indices.toList() }
