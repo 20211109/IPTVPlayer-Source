@@ -62,8 +62,6 @@ class PlayerManager(
     companion object {
         /** 起播失败时，两次换线路之间的最小间隔 */
         private const val SWITCH_ERROR_COOLDOWN_MS = 4000L
-        /** 卡顿换线的最小间隔：新线路刚起播又不稳时，先给它自己恢复的机会，避免连续跳线 */
-        private const val STALL_SWITCH_MIN_INTERVAL_MS = 12_000L
         /** 距上次重连超过该时长，视为新一轮观看，重置重连次数 */
         private const val RECONNECT_RESET_WINDOW_MS = 60_000L
         /** 分片 404 的计数窗口：窗口内连续出现才逐级升级恢复方式 */
@@ -1043,8 +1041,10 @@ class PlayerManager(
             // 否则会出现「这条路径说停了、那条路径还在跳」，提示与实际行为对不上。
             return false
         }
-        // 防抖：刚换过线路就立刻又不稳时，先让新线路自己恢复，不要连续跳
-        if (lastStallSwitchMs > 0L && now - lastStallSwitchMs < STALL_SWITCH_MIN_INTERVAL_MS) {
+        // 防抖：刚换过线路就立刻又不稳时，先让新线路自己恢复，不要连续跳。
+        // 间隔取设置里的「切源冷却」switchCooldownMs：此前写死 12 秒，导致用户调小该值后无效。
+        // 熔断（所有线路都试过）与观众预算仍是独立的硬保护，不随这个间隔变化。
+        if (lastStallSwitchMs > 0L && now - lastStallSwitchMs < switchCooldownMs) {
             return false
         }
 
