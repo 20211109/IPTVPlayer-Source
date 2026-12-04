@@ -94,7 +94,7 @@
             android:layout_marginTop="6dp"
             android:text="直播延迟 = 画面比现场晚多少秒。0 是自动（约 3 个分片，通常 18 秒左右），遇到进度条追不上、看一会儿卡一下，先试 20~30；延迟大的源不要再往上加。"
             android:textSize="11sp"
-            android:textColor="@color/text_hint" />
+            android:textColor="@color/ui_text_tertiary" />
 
         <TextView
             android:layout_width="match_parent"
@@ -102,7 +102,7 @@
             android:layout_marginTop="6dp"
             android:text="选中数值后按「确定」会弹出数字键盘，输入完再按一次确定；一次改不完可以按「清空」重输。"
             android:textSize="11sp"
-            android:textColor="@color/text_hint" />
+            android:textColor="@color/ui_text_tertiary" />
 
         <CheckBox
             android:id="@+id/cbShowStats"
@@ -119,7 +119,7 @@
             android:layout_height="wrap_content"
             android:text="开启后播放页顶部常驻一行「缓冲：18 · 丢帧：3 · 4200 Kbps」，不随信息条自动收起。缓冲反复掉到 0~2 秒而丢帧不涨 = 加载跟不上（源或网络）；缓冲很足但丢帧持续暴涨 = 解码跟不上。"
             android:textSize="11sp"
-            android:textColor="@color/text_hint" />
+            android:textColor="@color/ui_text_tertiary" />
 
         <TextView
             android:layout_width="match_parent"

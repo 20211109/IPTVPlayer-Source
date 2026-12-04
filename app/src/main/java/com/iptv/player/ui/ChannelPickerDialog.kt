@@ -49,11 +49,15 @@ class ChannelPickerDialog(
         view.layoutParams = ViewGroup.LayoutParams(w, h)
         val rv = view.findViewById<RecyclerView>(R.id.rvPicker)
         rv.layoutManager = GridLayoutManager(activity, activity.resources.getInteger(R.integer.grid_columns))
-        val adapter = ChannelAdapter(onChannelClick = { ch ->
-            dismiss()
-            // 选中的就是当前正在播的频道时不重连，避免白闪一下
-            if (ch !== current) onPick(ch)
-        })
+        val adapter = ChannelAdapter(
+            onChannelClick = { ch ->
+                dismiss()
+                // 选中的就是当前正在播的频道时不重连，避免白闪一下
+                if (ch !== current) onPick(ch)
+            },
+            // 弹窗卡片 5 列很窄，星标会把频道名挤掉；这里只做选台，不显示收藏星标
+            showStar = false
+        )
         rv.adapter = adapter
         adapter.submitList(items)
         view.findViewById<TextView>(R.id.tvPickerGroup)?.text = groupLabel

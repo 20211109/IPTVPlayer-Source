@@ -23,7 +23,9 @@ class ChannelAdapter(
     private val favorites: FavoriteManager? = null,
     private val onFavoriteClick: (Channel) -> Unit = {},
     /** 当前节目文本，由 Activity 从 EPG 缓存里取；没有则回退到分组名 */
-    private val programOf: (Channel) -> String = { it.group }
+    private val programOf: (Channel) -> String = { it.group },
+    /** 弹窗选台卡片窄（5 列 ≈156dp），星标占位会把频道名挤没，弹窗里传 false */
+    private val showStar: Boolean = true
 ) : RecyclerView.Adapter<ChannelAdapter.VH>() {
 
     private val items = mutableListOf<Channel>()
@@ -112,6 +114,8 @@ class ChannelAdapter(
             if (fav) R.string.favorite_remove else R.string.favorite_add
         )
         // 星标自己处理点击，并截断事件，避免同时触发整行的「打开频道」
+        // 弹窗选台时卡片很窄，隐藏星标把空间让给频道名（主列表始终显示）
+        holder.star.visibility = if (showStar) View.VISIBLE else View.GONE
         holder.star.setOnClickListener {
             onFavoriteClick(ch)
             holder.star.isSelected = favorites?.isFavorite(ch) == true

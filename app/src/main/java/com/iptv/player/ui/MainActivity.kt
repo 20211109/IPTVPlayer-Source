@@ -1312,8 +1312,10 @@ class MainActivity : AppCompatActivity() {
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 setOnClickListener { applyFilter(g) }
             }
-            // 文字色交给 @color/chip_text_color selector：选中白底必须配黑字。
-            // 旧的动态 setTextColor 会把 selector 覆盖掉，选中的白底变成白字（看不见）。
+            // 文字色必须由 chip_text_color selector 驱动：选中白底配黑字、未选中次级灰字。
+            // 本改版曾经删掉这一句，TextView 就退回主题默认白色 → 选中的白底上白字看不见。
+            // 用 ColorStateList 而不是单一颜色，isSelected 切换时系统会自动换色。
+            chip.setTextColor(ContextCompat.getColorStateList(this, R.color.chip_text_color))
             if (g == currentGroup) updateChipSelected(chip, true)
             groupContainer.addView(chip)
         }
@@ -1361,7 +1363,9 @@ class MainActivity : AppCompatActivity() {
 
         // 手机、TV 频道卡片都要显示「当前播放内容」：后台按频道名批量取 EPG 写入缓存，
         // 加载完一格刷新一格（卡片只从缓存读，滑动时零网络开销）
-        preloadCardEpg(count = if (isTvUi()) -1 else 40)
+        // TV 之前传 -1 会一次并发 137 个频道，112114 接口直接限流/超时、全部加载不出来；
+        // 现在两端都只预取首屏 40 个，其余频道等遥控器焦点落到它时由 loadHeroEpg 按需拉取。
+        preloadCardEpg(count = 40)
     }
 
     /**
@@ -1374,7 +1378,7 @@ class MainActivity : AppCompatActivity() {
      *  - 每完成一个就按频道引用回查位置刷新对应卡片，不整体重排、不抢焦点；
      *  - 切分组/搜索/退出时取消旧任务，旧结果不会错刷到新列表。
      */
-    private fun preloadCardEpg(fromIndex: Int = 0, count: Int = -1) {
+    private fun preloadCardEpg(fromIndex: Int = 0, count: Int = 40) {
         epgPreloadJob?.cancel()
         val all = filteredChannels.toList()
         if (all.isEmpty()) return
@@ -1472,6 +1476,12 @@ class MainActivity : AppCompatActivity() {
             tvStatusProgram.text = label
             tvHeroEpg.text = label
             tvHeroEpgNext.visibility = View.GONE
+
+            // 焦点频道的 EPG 已经拉到并写进缓存，顺手回刷网格里这一格。
+            // TV 不批量预加载全部频道（会把接口打挂），就靠焦点走到哪补到哪；
+            // 按引用找位置，列表已变化时跳过，不抢焦点。
+            val idx = filteredChannels.indexOfFirst { it === channel || it.normalizedName() == channel.normalizedName() }
+            if (idx >= 0) adapter.notifyItemChanged(idx)
         }
     }
 
@@ -1506,7 +1516,7 @@ class MainActivity : AppCompatActivity() {
                 // 保存新接口后立即用新接口重取：清缓存 + 重新预加载列表 + 刷新焦点迷你条，
                 // 否则用户停留在列表页时不会自动刷新，看起来像「填了没反应」
                 epgManager.clearCache()
-                preloadCardEpg()
+                preloadCardEpg(count = 40)
                 focusedChannel?.let { updateHero(it) }
             },
             // 手机/平板上用相机直接扫二维码；电视没有相机，对话框会自动隐藏该按钮

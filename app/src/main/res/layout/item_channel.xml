@@ -113,13 +113,21 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- TV 卡片不展示星标（方案 4.2）：保留 ID 供适配器共用绑定，尺寸压到 1dp 不占空间 -->
+        <!--
+            收藏星标：本改版曾把它压成 1dp + gone，注释说「收藏走长按菜单」，
+            但长按实际是改台标 —— TV 端从此没有收藏入口。这里恢复可见、可聚焦、
+            可点击的星标，ChannelAdapter 已绑定点击切换收藏；长按改台标保持不变。
+        -->
         <ImageView
             android:id="@+id/ivStar"
-            android:layout_width="1dp"
-            android:layout_height="1dp"
-            android:visibility="gone"
-            android:contentDescription="@string/favorite_add" />
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:layout_marginStart="8dp"
+            android:padding="2dp"
+            android:src="@drawable/ic_star_off"
+            android:contentDescription="@string/favorite_add"
+            android:focusable="true"
+            android:clickable="true" />
     </LinearLayout>
 
     <TextView
