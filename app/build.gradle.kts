@@ -27,8 +27,8 @@ android {
         // minSdk 21：覆盖 Android 5.0 起的电视盒子/老电视（Media3、Coil、AndroidX 的最低要求）
         minSdk = 21
         targetSdk = 35
-        versionCode = 228
-        versionName = "1.228"
+        versionCode = 229
+        versionName = "1.229"
 
         ndk {
             // 只打真机 ABI：x86/x86_64 仅模拟器用，armeabi(ARMv5) 早已淘汰。
@@ -93,12 +93,29 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     // Media3 ExoPlayer（含 HLS / LL-HLS）
-    val media3 = "1.5.0"
+    // 1.7.1：与下面的 nextlib FFmpeg 渲染器版本配套（该库按 media3 版本号发布）
+    val media3 = "1.7.1"
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
     implementation("androidx.media3:media3-ui:$media3")
     implementation("androidx.media3:media3-common:$media3")
     implementation("androidx.media3:media3-datasource-okhttp:$media3")
+
+    // FFmpeg 渲染器（音频 + 视频）改为本地源码 + 预编译 so，不再依赖官方 aar。
+    //
+    // 原因：官方 nextlib-media3ext 的 FfmpegVideoRenderer 只有 4 参数构造，
+    // 无法给 FFmpeg 传 skipFrame / skipLoopFilter / lowres 三个降载参数；
+    // 盒子（Amlogic S905L，4×A53）纯软解 1080p 会掉帧，必须靠这三个参数把负载压下来。
+    //
+    // 源码取自 fongmi 自编译版 nextlib 1.10.0-0.12.1-fongmi-softload-av3a-avs3-ffmpeg901-r5
+    // 的 sources.jar，放在 app/src/main/java/io/github/anilbeesetti/nextlib/media3ext/ffdecoder/；
+    // 对应的 5 个 .so 放在 app/src/main/jniLibs/{arm64-v8a,armeabi-v7a}/。
+    //
+    // 已逐项核对：这些源码引用的 media3 API（DecoderVideoRenderer 四参构造、
+    // createDecoder / renderOutputBufferToSurface / setDecoderOutputMode 三个抽象方法、
+    // DecoderAudioRenderer(Handler, EventListener, AudioSink)、RendererCapabilities.create、
+    // MediaLibraryInfo.registerModule、LibraryLoader、AudioSink.SINK_FORMAT_*）
+    // 在 media3 1.7.1 中全部存在，签名一致，因此 media3 版本保持 1.7.1 不动。
 
     // VLC 内核：仅在设备缺少 MP2/AC-3/E-AC-3 等音频解码器时兜底（正常播放全程走 ExoPlayer）。
     // 换掉原来的 IJK，原因是它预编译的 FFmpeg 只含 aac/flac/mp3，连 MP2、AC-3 都没有，
@@ -130,4 +147,8 @@ dependencies {
 
     // Java 8+ API 脱糖（老系统兼容）
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")
+
+    // nextlib 源码里 FfmpegLibrary 用了 @MonotonicNonNull 做空值静态分析，
+    // 只参与编译期检查、不进 APK，所以用 compileOnly。
+    compileOnly("org.checkerframework:checker-qual:3.42.0")
 }

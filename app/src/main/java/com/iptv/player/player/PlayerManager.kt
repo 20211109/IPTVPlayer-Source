@@ -13,19 +13,25 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultLivePlaybackSpeedControl
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
+import androidx.media3.exoplayer.video.VideoRendererEventListener
 import com.iptv.player.config.HttpCompat
 import com.iptv.player.config.HlsPlaylistCleanInterceptor
 import com.iptv.player.data.Channel
 import com.iptv.player.data.Source
 import okhttp3.OkHttpClient
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegAudioRenderer
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegVideoRenderer
 import java.util.concurrent.TimeUnit
 
 /**
@@ -60,6 +66,21 @@ class PlayerManager(
 ) {
 
     companion object {
+        /**
+         * FFmpeg 视频软解降载参数（对应 AVCodecContext 的 skip_frame / skip_loop_filter / lowres）。
+         *
+         * 小米盒子4 是 Amlogic S905L（4×Cortex-A53 @1.5GHz），纯软解 1080p H.265 跑不动。
+         * 这三个参数是「能解」和「能流畅播」之间的差别：
+         *  - skipFrame：只丢弃非参考帧（不参与后续预测的 B 帧），画质损失最小；
+         *  - skipLoopFilter：跳过环路滤波，省 10~20% 解码时间，边缘细节略糊；
+         *  - lowres：半分辨率解码（宽高各减半），负载降到约 1/4，只给「用户主动选软解」档用。
+         */
+        private const val FFMPEG_SKIP_FRAME_NONREF = 8
+        private const val FFMPEG_SKIP_LOOP_FILTER_ALL = 48
+        private const val FFMPEG_LOWRES_HALF = 1
+        /** 与 media3 DefaultRenderersFactory 的默认值保持一致 */
+        private const val MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY = 10
+
         /**
          * 起播阶段给每条线路的最短起播窗口下限。
          *
@@ -355,9 +376,91 @@ class PlayerManager(
         // 硬解失败时允许回退软解，避免个别 TV 芯片在特定分辨率上直接卡死。
         // 解码器优先策略（设置页可调）：有些老盒子硬解 MP2/H.264 High 会花屏或卡死，
         // 改成软解优先往往能正常播放；反之低端 CPU 软解 4K 会掉帧，就用硬解优先。
-        val renderersFactory = DefaultRenderersFactory(context)
+        //
+        // 关键改动（v1.229）：把 FFmpeg 音频渲染器挂进 ExoPlayer 自己。
+        // 系统没有 MP2 / AC3 / DTS 解码器时，Exo 在「建轨」阶段就选中 FFmpeg 渲染器，
+        // 音画仍然共用同一套时钟和同一个 Surface —— 不停播、不切内核、不黑屏、不需要提示。
+        // 有硬解的设备（如小米盒子4 的 MP2 硬解）仍走硬解，行为不变。
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioRenderers(
+                context: Context,
+                extensionRendererMode: Int,
+                mediaCodecSelector: MediaCodecSelector,
+                enableDecoderFallback: Boolean,
+                audioSink: AudioSink,
+                eventHandler: Handler,
+                eventListener: AudioRendererEventListener,
+                out: ArrayList<Renderer>
+            ) {
+                super.buildAudioRenderers(
+                    context, extensionRendererMode, mediaCodecSelector,
+                    enableDecoderFallback, audioSink, eventHandler, eventListener, out
+                )
+                if (extensionRendererMode == DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF) return
+                try {
+                    // 追加在系统渲染器之后：硬解优先，FFmpeg 只在系统解不了时兜底
+                    out.add(FfmpegAudioRenderer(eventHandler, eventListener, audioSink))
+                } catch (t: Throwable) {
+                    // 个别机型 FFmpeg 动态库加载失败：保持原有 VLC 兜底路径可用，不影响起播
+                }
+            }
+
+            /**
+             * 视频软解：把 FFmpeg 视频渲染器挂进 ExoPlayer 自己。
+             *
+             * 这是「HEVC 不换内核也能播」的关键。以前 HEVC 只能整条流交给 VLC：
+             * 换内核要重建 Surface 与解码管线，中间必然黑一下。挂进 Exo 之后，
+             * 硬解不认这条轨时由 Exo 的渲染器选择自动落到 FFmpeg —— 同一会话、
+             * 同一个 Surface、不重建、不黑屏、不弹提示。
+             *
+             * 档位映射与设置页的「解码器优先级」一致：
+             *  - hardware：完全不挂软解，保持「硬解不了就换源」的原行为；
+             *  - auto：追加在系统渲染器之后，硬解失败才兜底（跳帧 + 跳滤波，保分辨率）；
+             *  - software：插到系统渲染器之前，全软解（再叠加半分辨率，保流畅）。
+             */
+            override fun buildVideoRenderers(
+                context: Context,
+                extensionRendererMode: Int,
+                mediaCodecSelector: MediaCodecSelector,
+                enableDecoderFallback: Boolean,
+                eventHandler: Handler,
+                eventListener: VideoRendererEventListener,
+                allowedVideoJoiningTimeMs: Long,
+                out: ArrayList<Renderer>
+            ) {
+                super.buildVideoRenderers(
+                    context, extensionRendererMode, mediaCodecSelector,
+                    enableDecoderFallback, eventHandler, eventListener,
+                    allowedVideoJoiningTimeMs, out
+                )
+                if (extensionRendererMode == DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF) return
+                if (decoderPriority == "hardware") return
+                try {
+                    val preferSoftware = decoderPriority == "software"
+                    val renderer = FfmpegVideoRenderer(
+                        allowedVideoJoiningTimeMs,
+                        eventHandler,
+                        eventListener,
+                        MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY,
+                        Runtime.getRuntime().availableProcessors(),
+                        4,
+                        4,
+                        FFMPEG_SKIP_FRAME_NONREF,
+                        FFMPEG_SKIP_LOOP_FILTER_ALL,
+                        if (preferSoftware) FFMPEG_LOWRES_HALF else 0
+                    )
+                    // 软解优先插到最后一个系统渲染器之前；自动档追加到最后作兜底
+                    val index = if (preferSoftware && out.isNotEmpty()) out.size - 1 else out.size
+                    out.add(index, renderer)
+                } catch (t: Throwable) {
+                    // FFmpeg so 加载失败：保持原有硬解 + VLC 兜底路径，不影响起播
+                }
+            }
+        }
             .setEnableDecoderFallback(true)
             .setMediaCodecSelector(buildCodecSelector(decoderPriority))
+            // ON = 扩展渲染器排在系统渲染器之后（硬解优先），只在系统解不了时接手
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
 
         // 轨道选择优化（针对「看一会儿开始卡顿」）：
         // HLS 自适应码率切到不同分辨率时，硬解需要重建解码器，画面会明显顿一下，
