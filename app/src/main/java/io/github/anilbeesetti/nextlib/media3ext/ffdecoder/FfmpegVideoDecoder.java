@@ -102,8 +102,17 @@ final class FfmpegVideoDecoder extends
         if (initializationData.isEmpty()) return null;
         switch (mimeType) {
             case MimeTypes.VIDEO_H264 -> {
+                // 部分 HLS/TS 源只给一段合并的 SPS+PPS（avcC 配置记录），甚至给空数组。
+                // 原先无条件 get(1)，这类源会直接抛 IndexOutOfBoundsException，
+                // 表现为视频软解初始化失败、整条线路被判故障。
                 byte[] sps = initializationData.get(0);
-                byte[] pps = initializationData.get(1);
+                byte[] pps = initializationData.size() > 1 ? initializationData.get(1) : null;
+                boolean hasSps = sps != null && sps.length > 0;
+                boolean hasPps = pps != null && pps.length > 0;
+                if (!hasSps && !hasPps) return null;
+                // 只有一段：FFmpeg 能直接吃 avcC 或「SPS+PPS 合并」的形态，原样交给它
+                if (!hasPps) return sps;
+                if (!hasSps) return pps;
                 byte[] extraData = new byte[sps.length + pps.length];
                 System.arraycopy(sps, 0, extraData, 0, sps.length);
                 System.arraycopy(pps, 0, extraData, sps.length, pps.length);

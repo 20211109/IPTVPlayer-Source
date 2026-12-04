@@ -3353,6 +3353,11 @@ class MainActivity : AppCompatActivity() {
         uiHandler.removeCallbacks(pickerLongPressRunnable)
         uiHandler.removeCallbacks(clockRunnable)
         heroEpgRunnable?.let { uiHandler.removeCallbacks(it) }
+        // 订阅源定时刷新是「自己给自己续期」的循环 Runnable（run 末尾又 postDelayed 一次），
+        // 不清掉就会一直持有 Activity 并在退出后继续定时下载源：既是内存泄漏也是意外流量。
+        sourceRefreshRunnable?.let { uiHandler.removeCallbacks(it) }
+        sourceRefreshRunnable = null
+        sourceRefreshSeq++ // 让进行中的旧刷新协程结果作废
         epgPreloadJob?.cancel()
         releaseVlcFallback()
         stallDetector?.release()

@@ -56,13 +56,21 @@ object AudioCodecSupport {
 
     /** 从 Media3 的轨道信息里挑出音频编码 */
     fun inspect(tracks: Tracks): Info {
+        val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        // 「有没有音轨」与是否选中无关：音轨信息刚回调、或设备根本没有该编码的解码器时，
+        // Media3 可能一个音频组都没选中。这里必须照样认出来，否则调用方会把
+        // 「有音轨但解不了」误当成「音轨还没解析出来」，一直重试到放弃。
+        val any = audioGroups.isNotEmpty()
+        // 编码与可用性只看**当前选中**的组。多音轨 HLS 的两种误判都出在这里：
+        //  ① 选中 AAC、列表里还有未选中的 AC-3 → mime 取到 AC-3，误切软解内核；
+        //  ② 选中 AC-3 且解不了、列表里还有未选中的 AAC → usable=true，漏掉兜底。
+        // 一个组都没选中时退回全量扫描，保持原有识别能力。
+        val selected = audioGroups.filter { it.isSelected }
+        val target = if (selected.isNotEmpty()) selected else audioGroups
+
         var mime: String? = null
         var usable = false
-        var any = false
-
-        for (group in tracks.groups) {
-            if (group.type != C.TRACK_TYPE_AUDIO) continue
-            any = true
+        for (group in target) {
             if (group.isSupported) usable = true
             if (mime == null) mime = firstMime(group)
         }

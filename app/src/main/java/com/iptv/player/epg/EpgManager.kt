@@ -15,6 +15,7 @@ import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -60,8 +61,15 @@ class EpgManager(context: Context) {
         private val TZ_SH = TimeZone.getTimeZone("Asia/Shanghai")
     }
 
-    /** 单频道结果缓存：key -> (写入时间, 结果) */
-    private val mem = HashMap<String, Pair<Long, NowNext?>>()
+    /**
+     * 单频道结果缓存：key -> (写入时间, 结果)
+     *
+     * 必须是线程安全的容器（v1.231）：首页预加载会用 4 个 IO 协程并发写这份缓存，
+     * 主线程的 peekNowProgram 同时在读，clearCache 还可能在中间清空。
+     * 普通 HashMap 并发写会丢数据，极端情况下桶链表被破坏（读到的值错乱甚至死循环）。
+     * 值的 Pair 本身非空，不受 ConcurrentHashMap 不允许 null 值的影响。
+     */
+    private val mem = ConcurrentHashMap<String, Pair<Long, NowNext?>>()
 
     /** 全量节目表缓存：频道名 -> 节目列表 */
     private var allPrograms: Map<String, List<Program>> = emptyMap()

@@ -10,6 +10,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -142,6 +143,14 @@ class PlayerManager(
          * 取 1.2 秒：既给 HLS 首段留出解析音轨的时间，又不会让用户听太久无声画面。
          */
         private const val AUDIO_CHECK_DELAY_MS = 1_200L
+
+        /**
+         * 无扩展名地址的探测超时。
+         *
+         * 探测请求本身有 4 秒 callTimeout，这里再留 2 秒余量：万一探测线程异常、
+         * 回调丢了，也不能让画面一直停在上一台。超时后按 HLS 兜底继续起播。
+         */
+        private const val PROBE_TIMEOUT_MS = 6_000L
     }
 
     val player: ExoPlayer
@@ -623,6 +632,9 @@ class PlayerManager(
             override fun onPlayerError(error: PlaybackException) {
                 // 兜底内核接管期间 Exo 已停止，不再处理任何错误
                 if (suspended) return
+                // 正在探测地址类型：Exo 还挂在旧媒体源上，这个错误属于上一条线路，
+                // 马上就会 setMediaItem 换掉，按当前频道处理反而会把状态算乱
+                if (probePending) return
                 val now = System.currentTimeMillis()
                 val code = error.errorCode
 
@@ -732,18 +744,52 @@ class PlayerManager(
      * 只有确属 404 才静默；403/5xx 等真实线路故障仍照常上报，不被误伤。
      */
     private fun isHttp404(error: PlaybackException): Boolean {
-        var cause: Throwable? = error.cause
+        if (httpStatus(error) == 404) return true
+        return causeChainMentionsStatus(error, 404)
+    }
+
+    /**
+     * 沿 cause 链取 HTTP 状态码。
+     *
+     * 修正（v1.231）：这里原先用反射调 `cause.getResponseCode()`，但 Media3 的
+     * [HttpDataSource.InvalidResponseCodeException] 只暴露 `public final int responseCode`
+     * 字段，没有同名 getter，反射每次必抛 NoSuchMethodException 被 catch 吞掉 ——
+     * 于是 403/404/410 判定**从未生效过**，等于一直走「可恢复错误」分支：
+     * 播放中分片 404 会弹红字重连而不是静默恢复，起播时死线路也要等满
+     * max(8 秒, 切源冷却) 才切走。现在直接读字段。
+     */
+    private fun httpStatus(error: PlaybackException): Int? {
+        var node: Throwable? = error
         var depth = 0
-        while (cause != null && depth++ < 12) {
-            // HttpDataSource.InvalidResponseCodeException 携带 responseCode
-            val respCode = try {
-                cause.javaClass.getMethod("getResponseCode").invoke(cause) as? Int
-            } catch (e: Exception) { null }
-            if (respCode == 404) return true
-            cause = cause.cause
+        while (node != null && depth++ < 12) {
+            if (node is HttpDataSource.InvalidResponseCodeException) return node.responseCode
+            node = node.cause
         }
-        val text = (error.message ?: "").lowercase()
-        return text.contains("404")
+        return null
+    }
+
+    /**
+     * 文案兜底：只在「Response code: NNN」「HTTP NNN」这类明确形态上命中。
+     *
+     * 不用裸 `contains("404")`：异常文案里通常带着完整 URL，频道地址里出现 404/403
+     * 这类数字会被误判成状态码，进而把一条本来正常的线路当成死线路立刻切走。
+     * Exo 的 PlaybackException 顶层文案固定是「Source error」，真正的原因只在 cause 链里，
+     * 所以这里逐层扫 cause 的 message。
+     */
+    private fun causeChainMentionsStatus(error: PlaybackException, code: Int): Boolean {
+        var node: Throwable? = error
+        var depth = 0
+        while (node != null && depth++ < 12) {
+            val text = node.message
+            if (text != null &&
+                (text.contains("Response code: $code", ignoreCase = true) ||
+                    text.contains("HTTP $code", ignoreCase = true))
+            ) {
+                return true
+            }
+            node = node.cause
+        }
+        return false
     }
 
     /**
@@ -757,16 +803,12 @@ class PlayerManager(
         val code = error.errorCode
         if (code == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND) return true
         if (code != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) return false
-        var cause: Throwable? = error.cause
-        var depth = 0
-        while (cause != null && depth++ < 12) {
-            val respCode = try {
-                cause.javaClass.getMethod("getResponseCode").invoke(cause) as? Int
-            } catch (e: Exception) { null }
-            if (respCode == 403 || respCode == 404 || respCode == 410) return true
-            cause = cause.cause
-        }
-        return false
+        val status = httpStatus(error)
+        if (status != null) return status == 403 || status == 404 || status == 410
+        // 拿不到字段时（个别包装层没有透传异常对象）再退回文案判断
+        return causeChainMentionsStatus(error, 403) ||
+            causeChainMentionsStatus(error, 404) ||
+            causeChainMentionsStatus(error, 410)
     }
 
     /** HEVC 与 H.265 是同一编码；Media3 的标准 mime 是 video/hevc，个别源写成 video/h265 */
@@ -776,10 +818,20 @@ class PlayerManager(
             mime.equals("video/h265", ignoreCase = true)
     }
 
-    /** 视频轨是否被 Exo 明确判定为不支持（支持时不触发兜底，避免影响正常 HEVC 频道） */
+    /**
+     * 视频轨是否被 Exo 明确判定为不支持（支持时不触发兜底，避免影响正常 HEVC 频道）。
+     *
+     * 修正（v1.231）：只看**当前选中**的轨道组。多视频轨的 HLS 里，未选中的 HEVC 轨
+     * 不被支持时，这里原先会返回 true，把选中的、本来能正常播的 H.264 频道切到 VLC。
+     * 一个视频组都没选中时（轨道刚回调、选择结果还没落地）退回全量扫描，
+     * 避免把 v1.224 引入的 HEVC 兜底整条弄丢。
+     */
     private fun hasUnsupportedHevcTrack(tracks: Tracks): Boolean {
-        for (group in tracks.groups) {
-            if (group.type != C.TRACK_TYPE_VIDEO || group.isSupported) continue
+        val videoGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+        val selected = videoGroups.filter { it.isSelected }
+        val target = if (selected.isNotEmpty()) selected else videoGroups
+        for (group in target) {
+            if (group.isSupported) continue
             for (i in 0 until group.length) {
                 val mime = try {
                     group.getTrackFormat(i).sampleMimeType
@@ -792,11 +844,13 @@ class PlayerManager(
         return false
     }
 
-    /** 读取当前视频轨 mime，用于解码失败时确认是否 HEVC */
+    /** 读取当前视频轨 mime，用于解码失败时确认是否 HEVC（同样优先认选中组） */
     private fun currentVideoMime(): String? {
         return try {
-            for (group in player.currentTracks.groups) {
-                if (group.type != C.TRACK_TYPE_VIDEO) continue
+            val videoGroups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+            val selected = videoGroups.filter { it.isSelected }
+            val target = if (selected.isNotEmpty()) selected else videoGroups
+            for (group in target) {
                 for (i in 0 until group.length) {
                     val mime = group.getTrackFormat(i).sampleMimeType
                     if (!mime.isNullOrBlank()) return mime
@@ -1280,10 +1334,79 @@ class PlayerManager(
         return true
     }
 
-    /** 真正执行切源：记录尝试、设置媒体源、从直播点起播 */
-    private fun switchTo(index: Int, positionMs: Long) {
+    /** 无扩展名地址的探测序号：连续换台时只让最后一次探测的结果生效 */
+    private var probeSeq = 0
+
+    /**
+     * 是否正处在「地址类型探测」窗口内。
+     *
+     * 探测期间 Exo 还挂在**上一条线路**的媒体源上（我们刻意没有提前 setMediaItem），
+     * 这段时间里来的错误、卡死判定都属于上一条线路，按当前频道处理会把状态搞乱
+     * （比如拿新频道的线路表去算 currentSourceIndex）。
+     */
+    private var probePending = false
+
+    /**
+     * 地址类型判不出来时，先探测再起播（P2-7）。
+     *
+     * 为什么值得多等这一下：把无扩展名的 HLS 地址当渐进式流交给 Media3，
+     * 结果是「连接成功 → 把播放列表当视频下载解析 → 报解析错误 → 换线」，
+     * 用户看到的是「线路明明能播却报错」，而且每条线路都要白等一遍起播窗口。
+     * 一次 HEAD 通常几十毫秒，结论还会按 URL 缓存，后续重连/换源不再发请求。
+     */
+    private fun deferSwitchForProbe(index: Int, positionMs: Long, url: String) {
+        val seq = ++probeSeq
+        probePending = true
+        // 探测期间这条线路还没真正起播：先撤掉排队中的重连/看门狗/无声检测，
+        // 免得它们拿「上一条线路的媒体源」判定失败。
+        mainHandler.removeCallbacks(reconnectRunnable)
+        mainHandler.removeCallbacks(startWatchdogRunnable)
+        mainHandler.removeCallbacks(audioCheckRunnable)
+        audioCheckScheduled = false
+
+        val finish: (SourceKindResolver.Kind) -> Unit = { kind ->
+            // 只认最后一次：seq 不匹配说明用户已经换台/换源，这次结果作废
+            if (seq == probeSeq) {
+                probeSeq++
+                probePending = false
+                switchTo(index, positionMs, kind)
+            }
+        }
+        // 兜底：探测线程异常或回调丢失时不能让画面停在上一台
+        mainHandler.postDelayed({ finish(SourceKindResolver.Kind.HLS) }, PROBE_TIMEOUT_MS)
+        SourceKindResolver.probeAsync(url) { isHls ->
+            finish(
+                if (isHls) SourceKindResolver.Kind.HLS
+                else SourceKindResolver.Kind.PROGRESSIVE
+            )
+        }
+    }
+
+    /**
+     * 真正执行切源：记录尝试、设置媒体源、从直播点起播。
+     *
+     * @param forcedKind 已确定的地址类型（探测回来后由 [deferSwitchForProbe] 传入）；
+     *                   为 null 时按 URL 自行判断，判断不出就先探测再回来。
+     */
+    private fun switchTo(
+        index: Int,
+        positionMs: Long,
+        forcedKind: SourceKindResolver.Kind? = null
+    ) {
         val channel = currentChannel ?: return
         val source = channel.sources.getOrNull(index) ?: return
+
+        // 真正开始切了：无论上一轮探测有没有结论，探测窗口到此结束
+        probePending = false
+
+        // 类型判定放在改任何状态之前：判不出来要先去探测，这期间不能动
+        // currentSourceIndex / triedIndices，否则探测回来时状态已经错位。
+        val kind = forcedKind ?: SourceKindResolver.resolve(source.url)
+        if (kind == SourceKindResolver.Kind.UNKNOWN) {
+            deferSwitchForProbe(index, positionMs, source.url)
+            return
+        }
+
         triedIndices.add(index)
         currentSourceIndex = index
         currentSource = source
@@ -1298,8 +1421,9 @@ class PlayerManager(
         lastErrorSwitchMs = lastSwitchTimeMs
 
         val builder = MediaItem.Builder().setUri(source.url)
-        // 地址里带 m3u8 就直接按 HLS 解析，避免被当成普通文件去下载
-        if (source.url.contains(".m3u8", ignoreCase = true)) {
+        // 只有确认是 HLS 才显式指定类型。无扩展名的 HLS 地址（/live/index?type=1）
+        // 不指定就会被 DefaultMediaSourceFactory 当成渐进式流去下载解析（P2-7）。
+        if (kind == SourceKindResolver.Kind.HLS) {
             builder.setMimeType(MimeTypes.APPLICATION_M3U8)
         }
         // 直播点站位：0 = 交给 Media3 自动（它按「3 倍分片时长」算，6 秒分片约 18 秒），
@@ -1415,6 +1539,7 @@ class PlayerManager(
      */
     private fun checkStartTimeout() {
         if (suspended) return
+        if (probePending) return
         if (currentMediaItem == null) return
         if (hasEverPlayed) return
         if (player.playbackState == Player.STATE_READY) return
@@ -1438,6 +1563,7 @@ class PlayerManager(
      */
     private fun checkFreeze() {
         if (suspended) return
+        if (probePending) return
         if (currentMediaItem == null) return
         // 起播阶段交给内置的起播看门狗（随每次切源重新布防），这里只负责「已经播出来之后再卡死」
         if (!hasEverPlayed) {
@@ -1718,6 +1844,9 @@ class PlayerManager(
         mainHandler.removeCallbacks(audioCheckRunnable)
         audioCheckScheduled = false
         audioChecked = false
+        // 释放后探测回调可能还会回来：把序号推走让它作废，并退出探测窗口
+        probeSeq++
+        probePending = false
         try {
             connectivityManager?.unregisterNetworkCallback(networkCallback)
         } catch (t: Throwable) {
