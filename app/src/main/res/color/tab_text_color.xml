@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 顶部标签文字：选中白字，聚焦蓝字，其余深灰字 -->
+<!-- 顶部标签：选中白底配黑字；焦点由白框表达，文字不再用红色 -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:state_selected="true" android:color="#FFF5F5F7" />
-    <item android:state_focused="true" android:color="#FFE84643" />
-    <item android:color="#FF8E8E93" />
+    <item android:state_selected="true" android:color="@color/ui_selected_text" />
+    <item android:color="@color/ui_text_primary" />
 </selector>

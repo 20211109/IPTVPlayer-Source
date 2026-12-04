@@ -1,44 +1,94 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!--
-        1.89「哑光黑」方案（手机与 TV 共用）。
+        ============ 最终 UI 方案：手机方案 1 · 墨黑单列 ============
+        列表页用有层次的深灰而非死黑；纯黑只留给播放页。
+        以下 ui_* 是语义令牌，drawable / 布局引用它们；
+        TV 方案 F 的同名令牌在 values-television/colors.xml 覆盖。
 
-        设计图给定：页面 #0B0B0C / 卡片 #1C1C1E / 次要文字 #8E8E93 /
-        描边 #D1D1D6(7%) / 主文字 #F5F5F7。
-        状态色只保留一个红 #E84643，用于「直播中」；
-        焦点一律白描边，不再用蓝色 —— 电视上白描边最醒目，也不和多色台标打架。
+        注意：black / primary / accent / live / red / green / brand_cyan
+        属于播放页与统计条专用色，保持原值不随主题变化（方案 3.8 / 4.7 要求播放页零改动）。
     -->
+
+    <!-- ========== 手机方案 1（默认） ========== -->
+    <color name="ui_bg_top">#FF24262B</color>
+    <color name="ui_bg_bottom">#FF1E2025</color>
+    <color name="ui_surface">#FF2F3238</color>
+    <color name="ui_surface_raised">#FF3A3D43</color>
+    <color name="ui_surface_sunken">#FF282B31</color>
+    <color name="ui_border">#29FFFFFF</color>
+    <color name="ui_border_strong">#4DFFFFFF</color>
+    <color name="ui_text_primary">#FFF5F5F7</color>
+    <color name="ui_text_secondary">#FFB4B4BA</color>
+    <color name="ui_text_tertiary">#FF9A9AA0</color>
+    <color name="ui_selected_bg">#FFF5F5F7</color>
+    <color name="ui_selected_text">#FF0B0B0C</color>
+    <color name="ui_live">#FFE84643</color>
+    <color name="ui_error">#FFFF7A75</color>
+    <color name="ui_ok">#FF34C759</color>
+    <color name="ui_dialog_surface">#FF2F3238</color>
+    <color name="ui_scrim">#99000000</color>
+    <color name="ui_nav_scrim">#47000000</color>
+    <color name="ui_status_scrim">#99000000</color>
+    <color name="ui_focus_glow">#59FFFFFF</color>
+    <!-- 焦点描边固定纯白（方案 2.3 / 5.3），两端一致，不随色板变化 -->
+    <color name="ui_focus_white">#FFFFFFFF</color>
+
+    <!-- ========== TV 方案 F（手动切 TV 布局时由 Theme.IPTVPlayer.Tv 使用） ========== -->
+    <color name="ui_tv_bg_top">#FF373B42</color>
+    <color name="ui_tv_bg_bottom">#FF2F333A</color>
+    <color name="ui_tv_surface">#FF464A52</color>
+    <color name="ui_tv_surface_raised">#FF52565E</color>
+    <color name="ui_tv_surface_sunken">#FF3F434B</color>
+    <color name="ui_tv_border">#33FFFFFF</color>
+    <color name="ui_tv_border_strong">#4DFFFFFF</color>
+    <color name="ui_tv_text_primary">#FFF5F5F7</color>
+    <color name="ui_tv_text_secondary">#FFD6D6DB</color>
+    <color name="ui_tv_text_tertiary">#FFBEBEC4</color>
+    <color name="ui_tv_selected_bg">#FFF5F5F7</color>
+    <color name="ui_tv_selected_text">#FF0B0B0C</color>
+    <color name="ui_tv_live">#FFE84643</color>
+    <color name="ui_tv_error">#FFFF7A75</color>
+    <color name="ui_tv_ok">#FF34C759</color>
+    <color name="ui_tv_dialog_surface">#FF4A4E56</color>
+    <color name="ui_tv_scrim">#8C000000</color>
+    <color name="ui_tv_nav_scrim">#1A000000</color>
+    <color name="ui_tv_status_scrim">#33000000</color>
+    <color name="ui_tv_focus_glow">#66FFFFFF</color>
+
+    <!-- ========== 旧令牌别名：列表页继续引用旧名字，值随方案走 ========== -->
+    <color name="background">@color/ui_bg_top</color>
+    <color name="background_2">@color/ui_surface_sunken</color>
+    <color name="surface">@color/ui_surface</color>
+    <color name="surface_2">@color/ui_surface_raised</color>
+    <color name="card">@color/ui_surface</color>
+    <color name="card_focus">@color/ui_surface_raised</color>
+    <color name="text_primary">@color/ui_text_primary</color>
+    <!--
+        播放页遗留引用保持原值：方案 3.8/4.7 要求播放页颜色零改动。
+        列表页一律直接用 ui_* 令牌，不再走这两个旧名字。
+    -->
+    <color name="text_secondary">#FF8E8E93</color>
+    <color name="text_hint">#FF6E6E73</color>
+    <color name="scrim">@color/ui_scrim</color>
+    <color name="divider">@color/ui_border</color>
+    <color name="border">@color/ui_border</color>
+    <color name="border_strong">@color/ui_border_strong</color>
+
+    <!-- ========== 播放页专用：保持原值，不参与主题切换 ========== -->
     <color name="black">#FF000000</color>
-    <color name="background">#FF0B0B0C</color>
-    <color name="background_2">#FF1C1C1E</color>
-
-    <color name="surface">#FF1C1C1E</color>
-    <color name="surface_2">#FF2C2C2E</color>
-    <color name="card">#FF1C1C1E</color>
-    <color name="card_focus">#FF2C2C2E</color>
-
-    <!-- 强调：唯一彩色是直播红 -->
-    <color name="brand_cyan">#FFE84643</color>
-    <color name="brand_blue">#FFE84643</color>
-    <color name="brand_purple">#FF8E8E93</color>
     <color name="primary">#FFE84643</color>
     <color name="primary_dark">#FFC73A38</color>
     <color name="accent">#FFE84643</color>
     <color name="live">#FFE84643</color>
-
-    <color name="text_primary">#FFF5F5F7</color>
-    <color name="text_secondary">#FF8E8E93</color>
-    <color name="text_hint">#FF6E6E73</color>
-
+    <color name="red">#FFE84643</color>
     <color name="green">#FF34C759</color>
     <color name="yellow">#FFFFCC00</color>
-    <color name="red">#FFE84643</color>
+    <color name="brand_cyan">#FFE84643</color>
+    <color name="brand_blue">#FFE84643</color>
+    <color name="brand_purple">#FF8E8E93</color>
 
-    <color name="scrim">#CC000000</color>
-    <color name="divider">#12D1D1D6</color>
-    <color name="border">#12D1D1D6</color>
-    <color name="border_strong">#4DD1D1D6</color>
-
-    <!-- 弹窗主按钮（保存/添加/完成）的底色：沿用原来的 iOS 蓝，改成 MaterialButton 的 backgroundTint -->
-    <color name="brand_button_fill">#FF007AFF</color>
+    <!-- 主按钮：方案要求白底黑字（原来是 iOS 蓝底白字） -->
+    <color name="brand_button_fill">#FFF5F5F7</color>
+    <color name="brand_button_text">#FF0B0B0C</color>
 </resources>

@@ -13,33 +13,33 @@
     <dimen name="hero_height">112dp</dimen>
     <dimen name="hero_title">23sp</dimen>
     <dimen name="hero_sub">13sp</dimen>
-    <dimen name="hero_badge_text">10sp</dimen>
+    <dimen name="hero_badge_text">13sp</dimen>
     <dimen name="hero_badge_pad_h">9dp</dimen>
     <dimen name="hero_badge_gap">8dp</dimen>
-    <dimen name="section_title">19sp</dimen>
-    <dimen name="card_height">74dp</dimen>
-    <dimen name="card_logo_size">42dp</dimen>
+    <dimen name="section_title">16sp</dimen>
+    <dimen name="card_height">80dp</dimen>
+    <dimen name="card_logo_size">40dp</dimen>
     <dimen name="card_padding">5dp</dimen>
     <dimen name="card_padding_h">8dp</dimen>
-    <dimen name="card_name">17sp</dimen>
+    <dimen name="card_name">18sp</dimen>
     <dimen name="card_name_min">12sp</dimen>
     <dimen name="card_name_gap">5dp</dimen>
-    <dimen name="card_badge">11sp</dimen>
-    <dimen name="card_meta">13sp</dimen>
-    <dimen name="chip_height">42dp</dimen>
+    <dimen name="card_badge">13sp</dimen>
+    <dimen name="card_meta">15sp</dimen>
+    <dimen name="chip_height">44dp</dimen>
     <dimen name="chip_text">16sp</dimen>
-    <dimen name="card_radius">11dp</dimen>
+    <dimen name="card_radius">12dp</dimen>
     <dimen name="stats_text">15sp</dimen>
-    <dimen name="epg_next_text">12sp</dimen>
+    <dimen name="epg_next_text">14sp</dimen>
     <dimen name="hero_logo">64dp</dimen>
     <dimen name="brand_name_text">24sp</dimen>
     <dimen name="top_button_text">17sp</dimen>
 
     <dimen name="header_gap">4dp</dimen>
     <dimen name="hero_gap">10dp</dimen>
-    <dimen name="section_gap">8dp</dimen>
-    <dimen name="chips_gap">8dp</dimen>
-    <dimen name="card_margin">6dp</dimen>
+    <dimen name="section_gap">12dp</dimen>
+    <dimen name="chips_gap">10dp</dimen>
+    <dimen name="card_margin">10dp</dimen>
     <dimen name="hero_title_gap">5dp</dimen>
     <dimen name="hero_sub_gap">2dp</dimen>
     <dimen name="hero_epg_gap">6dp</dimen>
@@ -56,14 +56,23 @@
     <dimen name="tabs_margin_top">8dp</dimen>
 
     <!-- TV 设计图：顶部信息行 / 左侧导航 / 底部状态栏（整体适当放大，仍保证 5×4） -->
-    <dimen name="tv_header_title">22sp</dimen>
-    <dimen name="tv_header_sub">13sp</dimen>
-    <dimen name="tv_search_icon">32dp</dimen>
-    <dimen name="tv_nav_text">17sp</dimen>
+    <dimen name="tv_header_title">24sp</dimen>
+    <dimen name="tv_header_sub">15sp</dimen>
+    <dimen name="tv_search_icon">44dp</dimen>
+    <dimen name="tv_nav_text">18sp</dimen>
     <dimen name="tv_nav_width">132dp</dimen>
     <dimen name="tv_nav_capsule_w">116dp</dimen>
     <dimen name="tv_nav_capsule_h">54dp</dimen>
-    <dimen name="tv_status_height">52dp</dimen>
+    <dimen name="tv_status_height">56dp</dimen>
     <dimen name="tv_status_pad">24dp</dimen>
-    <dimen name="tv_status_text">13sp</dimen>
+    <dimen name="tv_status_text">15sp</dimen>
+
+    <!-- ===== TV 方案 F：组件圆角 / 字号令牌 ===== -->
+    <dimen name="chip_radius">22dp</dimen>
+    <dimen name="input_radius">22dp</dimen>
+    <dimen name="dialog_radius">18dp</dimen>
+    <dimen name="logo_radius">10dp</dimen>
+    <dimen name="nav_icon_size">20dp</dimen>
+    <dimen name="setting_label_text">16sp</dimen>
+    <dimen name="setting_value_text">15sp</dimen>
 </resources>

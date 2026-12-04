@@ -20,6 +20,57 @@
         <!-- 所有弹窗统一走浅色玻璃样式 -->
         <item name="alertDialogTheme">@style/Theme.IPTVPlayer.Dialog</item>
         <item name="materialAlertDialogTheme">@style/Theme.IPTVPlayer.Dialog</item>
+
+        <!-- ===== 最终方案：手机方案 1 语义令牌（drawable 统一用 ?attr/） ===== -->
+        <item name="uiBgTop">@color/ui_bg_top</item>
+        <item name="uiBgBottom">@color/ui_bg_bottom</item>
+        <item name="uiSurface">@color/ui_surface</item>
+        <item name="uiSurfaceRaised">@color/ui_surface_raised</item>
+        <item name="uiSurfaceSunken">@color/ui_surface_sunken</item>
+        <item name="uiBorder">@color/ui_border</item>
+        <item name="uiBorderStrong">@color/ui_border_strong</item>
+        <item name="uiTextPrimary">@color/ui_text_primary</item>
+        <item name="uiTextSecondary">@color/ui_text_secondary</item>
+        <item name="uiTextTertiary">@color/ui_text_tertiary</item>
+        <item name="uiSelectedBg">@color/ui_selected_bg</item>
+        <item name="uiSelectedText">@color/ui_selected_text</item>
+        <item name="uiLive">@color/ui_live</item>
+        <item name="uiError">@color/ui_error</item>
+        <item name="uiOk">@color/ui_ok</item>
+        <item name="uiDialogSurface">@color/ui_dialog_surface</item>
+        <item name="uiScrim">@color/ui_scrim</item>
+        <item name="uiNavScrim">@color/ui_nav_scrim</item>
+        <item name="uiStatusScrim">@color/ui_status_scrim</item>
+        <item name="uiFocusGlow">@color/ui_focus_glow</item>
+    </style>
+
+    <!--
+        TV 方案 F · 亮灰。MainActivity 在 setContentView 之前按布局偏好选这个主题；
+        布局切换原本就会 recreate()，所以颜色会随布局一起切换。
+    -->
+    <style name="Theme.IPTVPlayer.Tv" parent="Theme.IPTVPlayer">
+        <item name="colorPrimaryDark">@color/ui_tv_bg_top</item>
+        <item name="android:windowBackground">@color/ui_tv_bg_top</item>
+        <item name="uiBgTop">@color/ui_tv_bg_top</item>
+        <item name="uiBgBottom">@color/ui_tv_bg_bottom</item>
+        <item name="uiSurface">@color/ui_tv_surface</item>
+        <item name="uiSurfaceRaised">@color/ui_tv_surface_raised</item>
+        <item name="uiSurfaceSunken">@color/ui_tv_surface_sunken</item>
+        <item name="uiBorder">@color/ui_tv_border</item>
+        <item name="uiBorderStrong">@color/ui_tv_border_strong</item>
+        <item name="uiTextPrimary">@color/ui_tv_text_primary</item>
+        <item name="uiTextSecondary">@color/ui_tv_text_secondary</item>
+        <item name="uiTextTertiary">@color/ui_tv_text_tertiary</item>
+        <item name="uiSelectedBg">@color/ui_tv_selected_bg</item>
+        <item name="uiSelectedText">@color/ui_tv_selected_text</item>
+        <item name="uiLive">@color/ui_tv_live</item>
+        <item name="uiError">@color/ui_tv_error</item>
+        <item name="uiOk">@color/ui_tv_ok</item>
+        <item name="uiDialogSurface">@color/ui_tv_dialog_surface</item>
+        <item name="uiScrim">@color/ui_tv_scrim</item>
+        <item name="uiNavScrim">@color/ui_tv_nav_scrim</item>
+        <item name="uiStatusScrim">@color/ui_tv_status_scrim</item>
+        <item name="uiFocusGlow">@color/ui_tv_focus_glow</item>
     </style>
 
     <!-- 浅色玻璃弹窗：白底 + 大圆角 + 发丝描边 -->
@@ -35,10 +86,33 @@
         <item name="buttonBarPositiveButtonStyle">@style/DialogButton</item>
         <item name="buttonBarNegativeButtonStyle">@style/DialogButton</item>
         <item name="buttonBarNeutralButtonStyle">@style/DialogButton</item>
+
+        <!-- Dialog 的 parent 是 ThemeOverlay，不会继承 Activity 主题的 attr。
+             这里补齐全套；值指向 @color/ui_*，因此仍跟随设备 uiMode 的 TV 覆盖。 -->
+        <item name="uiBgTop">@color/ui_bg_top</item>
+        <item name="uiBgBottom">@color/ui_bg_bottom</item>
+        <item name="uiSurface">@color/ui_surface</item>
+        <item name="uiSurfaceRaised">@color/ui_surface_raised</item>
+        <item name="uiSurfaceSunken">@color/ui_surface_sunken</item>
+        <item name="uiBorder">@color/ui_border</item>
+        <item name="uiBorderStrong">@color/ui_border_strong</item>
+        <item name="uiTextPrimary">@color/ui_text_primary</item>
+        <item name="uiTextSecondary">@color/ui_text_secondary</item>
+        <item name="uiTextTertiary">@color/ui_text_tertiary</item>
+        <item name="uiSelectedBg">@color/ui_selected_bg</item>
+        <item name="uiSelectedText">@color/ui_selected_text</item>
+        <item name="uiLive">@color/ui_live</item>
+        <item name="uiError">@color/ui_error</item>
+        <item name="uiOk">@color/ui_ok</item>
+        <item name="uiDialogSurface">@color/ui_dialog_surface</item>
+        <item name="uiScrim">@color/ui_scrim</item>
+        <item name="uiNavScrim">@color/ui_nav_scrim</item>
+        <item name="uiStatusScrim">@color/ui_status_scrim</item>
+        <item name="uiFocusGlow">@color/ui_focus_glow</item>
     </style>
 
     <style name="DialogButton" parent="Widget.MaterialComponents.Button.TextButton.Dialog">
-        <item name="android:textColor">@color/primary</item>
+        <item name="android:textColor">@color/ui_text_primary</item>
         <item name="android:textSize">15sp</item>
     </style>
 
@@ -49,7 +123,7 @@
         这里改用 MaterialButton 真正吃的两个属性：backgroundTint 上色、strokeColor 画焦点框。
     -->
     <style name="BrandButton" parent="Widget.MaterialComponents.Button">
-        <item name="android:textColor">#FFFFFFFF</item>
+        <item name="android:textColor">@color/brand_button_text</item>
         <item name="android:textSize">15sp</item>
         <item name="android:textStyle">bold</item>
         <item name="android:minHeight">48dp</item>
@@ -144,8 +218,9 @@
         <item name="android:paddingBottom">3dp</item>
         <item name="android:gravity">center</item>
         <item name="android:textSize">11sp</item>
+        <item name="android:textColor">@color/nav_text_color</item>
         <item name="iconGravity">top</item>
-        <item name="iconSize">20dp</item>
+        <item name="iconSize">@dimen/nav_icon_size</item>
         <item name="iconPadding">2dp</item>
         <item name="iconTint">@color/nav_icon_tint</item>
     </style>
@@ -187,9 +262,9 @@
 
     <!-- 分组标签 -->
     <style name="GroupChip" parent="Widget.MaterialComponents.Button.TextButton">
-        <item name="android:textColor">@color/text_secondary</item>
-        <item name="android:textSize">15sp</item>
-        <item name="android:minHeight">40dp</item>
+        <item name="android:textColor">@color/chip_text_color</item>
+        <item name="android:textSize">@dimen/chip_text</item>
+        <item name="android:minHeight">0dp</item>
         <item name="cornerRadius">20dp</item>
         <item name="android:stateListAnimator">@animator/focus_scale</item>
     </style>
@@ -207,8 +282,8 @@
         <item name="android:layout_width">0dp</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:layout_weight">1</item>
-        <item name="android:textSize">14sp</item>
-        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textSize">@dimen/setting_label_text</item>
+        <item name="android:textColor">@color/ui_text_secondary</item>
     </style>
 
     <!-- 输入框：白底 + 蓝色数值 -->
@@ -217,9 +292,9 @@
         <item name="android:layout_height">wrap_content</item>
         <item name="android:textSize">15sp</item>
         <item name="android:textStyle">bold</item>
-        <item name="android:textColor">@color/primary</item>
-        <item name="android:textColorHint">@color/text_hint</item>
-        <item name="android:backgroundTint">@color/brand_cyan</item>
+        <item name="android:textColor">@color/ui_text_primary</item>
+        <item name="android:textColorHint">@color/ui_text_tertiary</item>
+        <item name="android:backgroundTint">@color/ui_surface_sunken</item>
         <item name="android:gravity">end|center_vertical</item>
         <item name="android:paddingBottom">6dp</item>
         <item name="android:inputType">number</item>
@@ -236,9 +311,9 @@
         <item name="android:minWidth">104dp</item>
         <item name="android:minHeight">44dp</item>
         <item name="android:gravity">center</item>
-        <item name="android:textSize">16sp</item>
+        <item name="android:textSize">@dimen/setting_value_text</item>
         <item name="android:textStyle">bold</item>
-        <item name="android:textColor">@color/primary</item>
+        <item name="android:textColor">@color/ui_text_primary</item>
         <item name="android:background">@drawable/bg_setting_value</item>
         <item name="android:focusable">true</item>
         <item name="android:clickable">true</item>
@@ -257,9 +332,9 @@
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:gravity">end|center_vertical</item>
-        <item name="android:textSize">14sp</item>
+        <item name="android:textSize">@dimen/setting_value_text</item>
         <item name="android:textStyle">bold</item>
-        <item name="android:textColor">@color/primary</item>
+        <item name="android:textColor">@color/ui_text_secondary</item>
         <item name="android:focusable">false</item>
         <item name="android:focusableInTouchMode">false</item>
         <item name="android:clickable">false</item>

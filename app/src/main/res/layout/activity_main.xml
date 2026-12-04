@@ -25,7 +25,7 @@
             android:text="@string/nav_live"
             android:textSize="@dimen/page_title_text"
             android:textStyle="bold"
-            android:textColor="@color/text_primary" />
+            android:textColor="@color/ui_text_primary" />
 
         <!-- TV 顶部信息行：设计图「直播频道 151个频道 … 20:41 🔍」，手机端隐藏 -->
         <LinearLayout
@@ -42,7 +42,7 @@
                 android:text="@string/channel_list_title"
                 android:textSize="@dimen/tv_header_title"
                 android:textStyle="bold"
-                android:textColor="@color/text_primary" />
+                android:textColor="@color/ui_text_primary" />
 
             <TextView
                 android:id="@+id/tvHeaderCount"
@@ -51,7 +51,7 @@
                 android:layout_marginStart="12dp"
                 android:text=""
                 android:textSize="@dimen/tv_header_sub"
-                android:textColor="@color/text_secondary" />
+                android:textColor="@color/ui_text_secondary" />
 
             <View
                 android:layout_width="0dp"
@@ -64,7 +64,7 @@
                 android:layout_height="wrap_content"
                 android:text=""
                 android:textSize="@dimen/tv_header_sub"
-                android:textColor="@color/text_secondary" />
+                android:textColor="@color/ui_text_secondary" />
 
             <ImageView
                 android:id="@+id/btnSearchIcon"
@@ -82,14 +82,12 @@
         <LinearLayout
             android:id="@+id/searchBar"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="48dp"
             android:orientation="horizontal"
             android:gravity="center_vertical"
             android:background="@drawable/bg_input"
             android:paddingStart="12dp"
             android:paddingEnd="6dp"
-            android:paddingTop="2dp"
-            android:paddingBottom="2dp"
             android:layout_marginBottom="@dimen/hero_gap">
 
             <ImageView
@@ -97,17 +95,18 @@
                 android:layout_height="18dp"
                 android:layout_marginEnd="8dp"
                 android:src="@drawable/ic_search"
+                app:tint="@color/ui_text_tertiary"
                 android:contentDescription="@string/search_hint" />
 
             <EditText
                 android:id="@+id/etSearch"
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="match_parent"
                 android:layout_weight="1"
                 android:background="@null"
                 android:hint="@string/search_hint"
-                android:textColor="@color/text_primary"
-                android:textColorHint="@color/text_hint"
+                android:textColor="@color/ui_text_primary"
+                android:textColorHint="@color/ui_text_tertiary"
                 android:textSize="14sp"
                 android:singleLine="true"
                 android:imeOptions="actionSearch"
@@ -258,7 +257,7 @@
                             android:text="@string/hero_hint"
                             android:textSize="@dimen/hero_title"
                             android:textStyle="bold"
-                            android:textColor="@color/text_primary"
+                            android:textColor="@color/ui_text_primary"
                             android:maxLines="1"
                             android:ellipsize="end" />
 
@@ -267,15 +266,12 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginStart="@dimen/hero_badge_gap"
-                            android:background="@drawable/bg_badge_live"
-                            android:paddingStart="@dimen/hero_badge_pad_h"
-                            android:paddingEnd="@dimen/hero_badge_pad_h"
-                            android:paddingTop="3dp"
-                            android:paddingBottom="3dp"
-                    android:text="@string/hero_badge"
-                    android:textSize="@dimen/hero_badge_text"
-                    android:textColor="#FFFFFFFF"
-                    android:maxLines="1" />
+                            android:drawableStart="@drawable/bg_dot_live_5"
+                            android:drawablePadding="4dp"
+                            android:text="@string/hero_badge"
+                            android:textSize="@dimen/hero_badge_text"
+                            android:textColor="@color/ui_text_secondary"
+                            android:maxLines="1" />
                     </LinearLayout>
 
                     <TextView
@@ -285,7 +281,7 @@
                         android:layout_marginTop="@dimen/hero_sub_gap"
                         android:text="@string/hero_playing"
                         android:textSize="@dimen/hero_sub"
-                        android:textColor="@color/text_secondary"
+                        android:textColor="@color/ui_text_secondary"
                         android:maxLines="1"
                         android:ellipsize="end" />
 
@@ -302,7 +298,7 @@
                             android:layout_width="14dp"
                             android:layout_height="14dp"
                             android:src="@android:drawable/ic_media_play"
-                            android:tint="@color/text_primary" />
+                            android:tint="@color/ui_text_primary" />
 
                         <TextView
                             android:id="@+id/tvHeroEpg"
@@ -313,7 +309,7 @@
                             android:layout_marginStart="6dp"
                             android:text="@string/hero_playing"
                             android:textSize="@dimen/hero_sub"
-                            android:textColor="@color/text_primary"
+                            android:textColor="@color/ui_text_primary"
                             android:maxLines="1"
                             android:ellipsize="end" />
                     </LinearLayout>
@@ -325,7 +321,7 @@
                         android:layout_marginTop="@dimen/hero_next_gap"
                         android:text=""
                         android:textSize="@dimen/epg_next_text"
-                        android:textColor="@color/text_secondary"
+                        android:textColor="@color/ui_text_secondary"
                         android:maxLines="1"
                         android:ellipsize="end"
                         android:visibility="gone" />
@@ -363,6 +359,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:scrollbars="none"
+            android:paddingEnd="@dimen/page_padding"
+            android:clipToPadding="false"
             android:layout_marginBottom="@dimen/chips_gap">
 
             <LinearLayout
@@ -386,8 +384,9 @@
                 android:layout_height="wrap_content"
                 android:text="@string/channel_list_title"
                 android:textSize="@dimen/section_title"
+                android:letterSpacing="0.02"
                 android:textStyle="bold"
-                android:textColor="@color/text_primary" />
+                android:textColor="@color/ui_text_primary" />
 
             <TextView
                 android:id="@+id/tvChannelCount"
@@ -396,7 +395,7 @@
                 android:layout_marginStart="10dp"
                 android:text=""
                 android:textSize="@dimen/card_meta"
-                android:textColor="@color/text_hint" />
+                android:textColor="@color/ui_text_secondary" />
 
         <!-- 三个入口已移到顶部标签行，这里只留分区标题和频道数 -->
         </LinearLayout>
@@ -412,7 +411,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:clipToPadding="false"
-                android:paddingBottom="24dp" />
+                android:paddingBottom="@dimen/list_bottom_pad" />
 
             <TextView
                 android:id="@+id/tvEmpty"
@@ -421,7 +420,7 @@
                 android:gravity="center"
                 android:text="@string/empty_hint"
                 android:textSize="14sp"
-                android:textColor="@color/text_secondary"
+                android:textColor="@color/ui_text_secondary"
                 android:visibility="gone" />
 
             <ProgressBar
@@ -655,7 +654,7 @@
             android:text="@string/mine_title"
             android:textSize="@dimen/brand_name_text"
             android:textStyle="bold"
-            android:textColor="@color/text_primary"
+            android:textColor="@color/ui_text_primary"
             android:layout_marginBottom="@dimen/section_gap" />
 
         <!--
@@ -713,7 +712,7 @@
             android:layout_marginBottom="@dimen/section_gap"
             android:text=""
             android:textSize="13sp"
-            android:textColor="@color/text_secondary" />
+            android:textColor="@color/ui_text_secondary" />
 
         <TextView
             android:layout_width="match_parent"
@@ -723,17 +722,18 @@
             android:lineSpacingExtra="3dp"
             android:text="@string/mine_hint"
             android:textSize="12sp"
-            android:textColor="@color/text_hint" />
+            android:textColor="@color/ui_text_tertiary" />
     </LinearLayout>
 
     <!-- ============ 手机底部导航：直播 / 收藏 / 直播源 / 我的 ============ -->
     <LinearLayout
         android:id="@+id/phoneNav"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="wrap_content"
+        android:minHeight="@dimen/phone_nav_height"
         android:layout_gravity="bottom"
         android:orientation="horizontal"
-        android:background="@drawable/bg_bottom_scrim"
+        android:background="@drawable/bg_phone_nav_scrim"
         android:visibility="gone">
 
         <Button
@@ -782,7 +782,7 @@
         android:orientation="vertical"
         android:gravity="center_horizontal"
         android:paddingTop="@dimen/page_padding_top"
-        android:background="@drawable/bg_bottom_scrim"
+        android:background="@drawable/bg_tv_nav_scrim"
         android:visibility="gone">
 
         <!-- 设计图左侧栏顶部 logo：圆角方块 ▶ + 「直播」 -->
@@ -812,7 +812,7 @@
                 android:text="@string/nav_live"
                 android:textSize="@dimen/tv_nav_text"
                 android:textStyle="bold"
-                android:textColor="@color/text_primary" />
+                android:textColor="@color/ui_text_primary" />
         </LinearLayout>
 
         <!-- 每个导航项包一层 FrameLayout：胶囊底面与白色焦点框由外壳绘制，
@@ -860,7 +860,7 @@
         android:gravity="center_vertical"
         android:paddingStart="@dimen/tv_status_pad"
         android:paddingEnd="@dimen/tv_status_pad"
-        android:background="@drawable/bg_bottom_scrim"
+        android:background="@drawable/bg_tv_status_scrim"
         android:visibility="gone">
 
         <TextView
@@ -868,7 +868,7 @@
             android:layout_height="wrap_content"
             android:text="@string/tv_status_focus"
             android:textSize="@dimen/tv_status_text"
-            android:textColor="@color/text_secondary" />
+            android:textColor="@color/ui_text_secondary" />
 
         <TextView
             android:id="@+id/tvStatusFocus"
@@ -878,7 +878,7 @@
             android:text=""
             android:textSize="@dimen/tv_status_text"
             android:textStyle="bold"
-            android:textColor="@color/text_primary"
+            android:textColor="@color/ui_text_primary"
             android:maxLines="1"
             android:ellipsize="end" />
 
@@ -889,7 +889,7 @@
             android:layout_marginStart="10dp"
             android:text=""
             android:textSize="@dimen/tv_status_text"
-            android:textColor="@color/text_secondary"
+            android:textColor="@color/ui_text_secondary"
             android:maxLines="1"
             android:ellipsize="end" />
 
@@ -900,7 +900,7 @@
             android:layout_marginStart="10dp"
             android:text=""
             android:textSize="@dimen/tv_status_text"
-            android:textColor="@color/text_secondary"
+            android:textColor="@color/ui_text_secondary"
             android:maxLines="1" />
 
         <View
@@ -923,7 +923,7 @@
             android:paddingBottom="3dp"
             android:text="@string/tv_hint_ok"
             android:textSize="@dimen/tv_status_text"
-            android:textColor="@color/text_secondary" />
+            android:textColor="@color/ui_text_secondary" />
 
         <TextView
             android:id="@+id/tvHintMove"
@@ -937,7 +937,7 @@
             android:paddingBottom="3dp"
             android:text="@string/tv_hint_move"
             android:textSize="@dimen/tv_status_text"
-            android:textColor="@color/text_secondary" />
+            android:textColor="@color/ui_text_secondary" />
 
         <TextView
             android:id="@+id/tvHintLr"
@@ -951,7 +951,7 @@
             android:paddingBottom="3dp"
             android:text="@string/tv_hint_group"
             android:textSize="@dimen/tv_status_text"
-            android:textColor="@color/text_secondary" />
+            android:textColor="@color/ui_text_secondary" />
 
         <TextView
             android:id="@+id/tvHintBack"
@@ -965,7 +965,7 @@
             android:paddingBottom="3dp"
             android:text="@string/tv_hint_back"
             android:textSize="@dimen/tv_status_text"
-            android:textColor="@color/text_secondary" />
+            android:textColor="@color/ui_text_secondary" />
     </LinearLayout>
 
 </FrameLayout>

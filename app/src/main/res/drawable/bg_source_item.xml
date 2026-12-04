@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 直播源卡片：ui_surface + 16/20% 白边，圆角按端 14/12dp -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <solid android:color="#FF1C1C1E" />
-    <corners android:radius="16dp" />
-    <stroke android:width="1dp" android:color="#26D1D1D6" />
+    <solid android:color="?attr/uiSurface" />
+    <corners android:radius="@dimen/card_radius" />
+    <stroke android:width="1dp" android:color="?attr/uiBorder" />
 </shape>

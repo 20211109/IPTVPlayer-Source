@@ -48,15 +48,17 @@ object LogoHelper {
     // 绘制
     // ------------------------------------------------------------------
 
-    /** 六套偏「高级感」的渐变配色，按频道名稳定挑选 */
-    private val PALETTES = arrayOf(
-        intArrayOf(0xFF1E3A8A.toInt(), 0xFF06B6D4.toInt()), // 深蓝 → 青
-        intArrayOf(0xFF4C1D95.toInt(), 0xFFDB2777.toInt()), // 紫 → 玫红
-        intArrayOf(0xFF065F46.toInt(), 0xFF14B8A6.toInt()), // 墨绿 → 青绿
-        intArrayOf(0xFF7C2D12.toInt(), 0xFFF59E0B.toInt()), // 棕 → 金
-        intArrayOf(0xFF1E293B.toInt(), 0xFF3B82F6.toInt()), // 石墨 → 蓝
-        intArrayOf(0xFF831843.toInt(), 0xFFF43F5E.toInt())  // 酒红 → 红
-    )
+    /**
+     * 最终方案 4.2 / 5.1：台标不再按频道名随机取色。
+     * CCTV 系列统一 #223047，地方台统一 #2A2A2E，柔光与描边都压淡，
+     * 保证一屏只有「正在播放」一个红色元素。
+     */
+    private val COLOR_CCTV = 0xFF223047.toInt()
+    private val COLOR_LOCAL = 0xFF2A2A2E.toInt()
+
+    /** 去掉编号与分隔符，让 CCTV1 / CCTV5 / CCTV-11 归到同一系列 */
+    private fun seriesOf(name: String): String =
+        name.replace(Regex("[0-9+\\s-]"), "").lowercase()
 
     private fun drawBrandLogo(rawName: String, size: Int): Bitmap {
         val name = rawName.trim().ifBlank { "直播" }
@@ -65,18 +67,17 @@ object LogoHelper {
         val rect = RectF(0f, 0f, size.toFloat(), size.toFloat())
         val radius = size * 0.24f
 
-        // 背景渐变
-        val colors = PALETTES[(name.hashCode().let { if (it == Int.MIN_VALUE) 0 else kotlin.math.abs(it) }) % PALETTES.size]
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(0f, 0f, size.toFloat(), size.toFloat(), colors[0], colors[1], Shader.TileMode.CLAMP)
-        }
+        // 背景：CCTV 系列统一深蓝灰，地方台统一深灰，不再按 hash 随机取色
+        val series = seriesOf(name).ifBlank { name.lowercase() }
+        val baseColor = if (series.startsWith("cctv")) COLOR_CCTV else COLOR_LOCAL
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = baseColor }
         canvas.drawRoundRect(rect, radius, radius, bgPaint)
 
-        // 左上柔光，做出玻璃质感
+        // 左上柔光：压到很淡，避免台标反光抢掉画面注意力
         val gloss = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f, 0f, 0f, size * 0.62f,
-                Color.argb(70, 255, 255, 255), Color.argb(0, 255, 255, 255),
+                Color.argb(18, 255, 255, 255), Color.argb(0, 255, 255, 255),
                 Shader.TileMode.CLAMP
             )
         }
@@ -86,7 +87,7 @@ object LogoHelper {
         val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = size * 0.012f
-            color = Color.argb(60, 255, 255, 255)
+            color = Color.argb(40, 255, 255, 255)
         }
         val innerRect = RectF(rect)
         innerRect.inset(size * 0.008f, size * 0.008f)

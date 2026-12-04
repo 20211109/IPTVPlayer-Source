@@ -32,6 +32,9 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.Player
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -281,6 +284,14 @@ class MainActivity : AppCompatActivity() {
     private var lastVideoH = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // 最终 UI 方案：手机方案 1 / TV 方案 F 双主题。
+        // 必须在 super.onCreate 与 setContentView 之前设置，否则 drawable 的 ?attr 会解析到错误的色板。
+        // 布局切换原本就会 recreate()，所以手动切布局后颜色会随主题一起变。
+        val tvTheme = UiLayoutPrefs(this).isTvLayout(
+            resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK ==
+                Configuration.UI_MODE_TYPE_TELEVISION
+        )
+        setTheme(if (tvTheme) R.style.Theme_IPTVPlayer_Tv else R.style.Theme_IPTVPlayer)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
@@ -506,6 +517,24 @@ class MainActivity : AppCompatActivity() {
         return (availableDp / targetCardDp).toInt().coerceIn(3, 6)
     }
 
+    /**
+     * 手机底部导航固定 56dp，但全面屏的手势条还会额外占一段系统 insets。
+     * 不处理的话「收藏 / 直播源」贴住手势条，列表最后两条被导航挡住。
+     * 导航自己向下让出 bar，列表底部补 24dp + 56dp + bar。
+     */
+    private fun applyPhoneNavInsets() {
+        val nav = findViewById<View>(R.id.phoneNav)
+        val rv = findViewById<RecyclerView>(R.id.recyclerView)
+        val basePad = resources.getDimensionPixelSize(R.dimen.list_bottom_pad)
+        ViewCompat.setOnApplyWindowInsetsListener(nav) { v, insets ->
+            val bar = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+            v.updatePadding(bottom = bar)
+            rv.updatePadding(bottom = basePad + bar)
+            insets
+        }
+        ViewCompat.requestApplyInsets(nav)
+    }
+
     /** 把两套导航接到同一组动作上，并按布局偏好显示对应的一套 */
     private fun setupNewNavigation() {
         val goLive = View.OnClickListener { showListTab(ListTab.LIVE) }
@@ -522,6 +551,8 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.tvNavFavorite).setOnClickListener(goFav)
         findViewById<Button>(R.id.tvNavSource).setOnClickListener(goSource)
         findViewById<Button>(R.id.tvNavMine).setOnClickListener(goMine)
+
+        applyPhoneNavInsets()
 
         // TV 左侧导航的胶囊底/选中态/白色焦点框画在外层 FrameLayout 上（MaterialButton 会吞掉
         // android:background）。这里显式打开状态合并，保证按钮拿到焦点时外壳同步得到 state_focused，
@@ -604,6 +635,21 @@ class MainActivity : AppCompatActivity() {
         statusBarInsetTop = if (id > 0) resources.getDimensionPixelSize(id) else 0
     }
 
+    /**
+     * TV 底部状态栏左侧缩进：列表页有左侧导航，从 132+24=156dp 起；
+     * 播放页导航隐藏，回到 24dp。方案 4.1 明确区分这两种情况。
+     */
+    private fun applyTvStatusBarInset() {
+        if (!isTvUi()) return
+        val left = if (pagePlayer.visibility == View.VISIBLE) {
+            resources.getDimensionPixelSize(R.dimen.tv_status_pad)
+        } else {
+            resources.getDimensionPixelSize(R.dimen.tv_nav_width) +
+                resources.getDimensionPixelSize(R.dimen.page_padding)
+        }
+        tvStatusBar.updatePadding(left = left)
+    }
+
     /** 按布局偏好显隐两套导航、决定搜索栏位置、重建网格列数 */
     private fun applyLayoutMode() {
         val tv = isTvUi()
@@ -616,6 +662,7 @@ class MainActivity : AppCompatActivity() {
         // 底部按键提示在直播域内常驻：频道列表页、播放页都要有（播放页提示的是左右键换源/返回），
         // 只有「我的」页没有，所以这里只排除「我的」页。
         tvStatusBar.visibility = if (tv && pageMine.visibility != View.VISIBLE) View.VISIBLE else View.GONE
+        applyTvStatusBarInset()
         updateKeyHints()   // 播放页/列表页的按键提示文案不同，切页后必须重设
         heroCard.visibility = if (tv) View.GONE else View.VISIBLE
         heroDivider.visibility = if (tv) View.GONE else View.VISIBLE
@@ -623,7 +670,7 @@ class MainActivity : AppCompatActivity() {
         // TV：搜索框默认收起，点右上角放大镜再展开；手机：搜索框常驻
         findViewById<View>(R.id.searchBar).visibility = if (tv) View.GONE else View.VISIBLE
         recyclerView.layoutManager = GridLayoutManager(this, gridColumns())
-        adapter.submitList(filteredChannels, phoneLayout = !tv)
+        adapter.submitList(filteredChannels, phoneLayout = !tv, playingName = currentChannel?.name)
         updateNavSelection()
         updateClock()
         // 给侧边/底部导航让出空间：保留原有 page_padding，只额外加导航宽度。
@@ -1250,26 +1297,24 @@ class MainActivity : AppCompatActivity() {
                 // TextView.setTextSize 默认按 sp 解释；getDimension 返回 px，除以 scaledDensity 换成 sp
                 textSize = resources.getDimension(R.dimen.chip_text) /
                         resources.displayMetrics.scaledDensity
-                val density = resources.displayMetrics.density
-                // 手机端标签等宽（设计图要求），TV 保持按字宽自适应；
-                // TV 胶囊按用户要求适当放大：左右 padding 16dp、间距 10dp。
-                val chipW = if (isTvUi()) LinearLayout.LayoutParams.WRAP_CONTENT
-                            else resources.getDimensionPixelSize(R.dimen.chip_width)
-                val padH = if (isTvUi()) dp(16) else (10 * density + 0.5f).toInt()
-                val gapEnd = if (isTvUi()) dp(10) else (6 * density + 0.5f).toInt()
+                // 内容自适应 + 60dp 最小宽度 + 单行省略：四字标签不再被固定宽度折断，
+                // 溢出交给横向滚动（方案 3.2 / 5.2）。
+                val chipW = LinearLayout.LayoutParams.WRAP_CONTENT
+                val padH = if (isTvUi()) dp(16) else dp(12)
+                val gapEnd = if (isTvUi()) dp(10) else dp(8)
                 layoutParams = LinearLayout.LayoutParams(
                     chipW,
                     resources.getDimensionPixelSize(R.dimen.chip_height)
                 ).apply { setMargins(0, 0, gapEnd, 0) }
                 setPadding(padH, 0, padH, 0)
+                minWidth = resources.getDimensionPixelSize(R.dimen.chip_width)
+                isSingleLine = true
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 setOnClickListener { applyFilter(g) }
             }
-            chip.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+            // 文字色交给 @color/chip_text_color selector：选中白底必须配黑字。
+            // 旧的动态 setTextColor 会把 selector 覆盖掉，选中的白底变成白字（看不见）。
             if (g == currentGroup) updateChipSelected(chip, true)
-            chip.setOnFocusChangeListener { _, hasFocus ->
-                if (hasFocus) chip.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
-                else if (g != currentGroup) chip.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
-            }
             groupContainer.addView(chip)
         }
         groupKeys = groups
@@ -1297,14 +1342,9 @@ class MainActivity : AppCompatActivity() {
             val g = if (i == 0) "ALL" else child.text.toString()
             val isSelected = g == group
             updateChipSelected(child, isSelected)
-            child.setTextColor(
-                ContextCompat.getColor(
-                    this,
-                    if (isSelected) R.color.text_primary else R.color.text_secondary
-                )
-            )
+            // 文字色由 chip_text_color selector 跟随 isSelected 自动切换，不再手动 setTextColor
         }
-        adapter.submitList(filteredChannels, phoneLayout = !isTvUi())
+        adapter.submitList(filteredChannels, phoneLayout = !isTvUi(), playingName = currentChannel?.name)
         tvChannelCount.text = "${filteredChannels.size} ${getString(R.string.channel_count)}"
         tvHeaderCount.text = "${filteredChannels.size} ${getString(R.string.channel_count)}"
         tvEmpty.text = getString(
@@ -1564,6 +1604,7 @@ class MainActivity : AppCompatActivity() {
         releaseVlcFallback()
         playerViewRef?.visibility = View.VISIBLE
         currentChannel = channel
+        adapter.setPlayingChannel(channel.name)
         repo.setLastChannelName(channel.name)
         tvPlayerTitle.text = channel.name
         // 底部状态栏在播放页也可见，左侧信息要换成「正在播的频道」，
@@ -2848,6 +2889,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         tvStatusBar.visibility = View.VISIBLE
+        applyTvStatusBarInset()
         uiHandler.postDelayed(tvStatusHideRunnable, TV_STATUS_HIDE_MS)
     }
 

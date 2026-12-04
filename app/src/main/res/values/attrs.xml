@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        最终 UI 方案的语义令牌。drawable 统一引用 ?attr/xxx，
+        主题在 Theme.IPTVPlayer（手机方案1）与 Theme.IPTVPlayer.Tv（TV 方案F）之间切换，
+        手动切换界面布局时颜色会跟着变，而不是只靠设备 uiMode。
+    -->
+    <declare-styleable name="UiTokens">
+        <attr name="uiBgTop" format="color" />
+        <attr name="uiBgBottom" format="color" />
+        <attr name="uiSurface" format="color" />
+        <attr name="uiSurfaceRaised" format="color" />
+        <attr name="uiSurfaceSunken" format="color" />
+        <attr name="uiBorder" format="color" />
+        <attr name="uiBorderStrong" format="color" />
+        <attr name="uiTextPrimary" format="color" />
+        <attr name="uiTextSecondary" format="color" />
+        <attr name="uiTextTertiary" format="color" />
+        <attr name="uiSelectedBg" format="color" />
+        <attr name="uiSelectedText" format="color" />
+        <attr name="uiLive" format="color" />
+        <attr name="uiError" format="color" />
+        <attr name="uiOk" format="color" />
+        <attr name="uiDialogSurface" format="color" />
+        <attr name="uiScrim" format="color" />
+        <attr name="uiNavScrim" format="color" />
+        <attr name="uiStatusScrim" format="color" />
+        <attr name="uiFocusGlow" format="color" />
+    </declare-styleable>
+</resources>

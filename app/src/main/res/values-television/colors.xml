@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        TV 方案 F · 亮灰（资源限定符层）。
+        真机上手动切 TV 布局时由 Theme.IPTVPlayer.Tv 提供同名令牌；
+        这里再用 uiMode 覆盖一份，保证系统弹窗 / 未主题化 Context 也拿到 TV 色板。
+        播放页专用色（black / primary / accent / red / green）不在此覆盖。
+    -->
+    <color name="ui_bg_top">@color/ui_tv_bg_top</color>
+    <color name="ui_bg_bottom">@color/ui_tv_bg_bottom</color>
+    <color name="ui_surface">@color/ui_tv_surface</color>
+    <color name="ui_surface_raised">@color/ui_tv_surface_raised</color>
+    <color name="ui_surface_sunken">@color/ui_tv_surface_sunken</color>
+    <color name="ui_border">@color/ui_tv_border</color>
+    <color name="ui_border_strong">@color/ui_tv_border_strong</color>
+    <color name="ui_text_primary">@color/ui_tv_text_primary</color>
+    <color name="ui_text_secondary">@color/ui_tv_text_secondary</color>
+    <color name="ui_text_tertiary">@color/ui_tv_text_tertiary</color>
+    <color name="ui_selected_bg">@color/ui_tv_selected_bg</color>
+    <color name="ui_selected_text">@color/ui_tv_selected_text</color>
+    <color name="ui_live">@color/ui_tv_live</color>
+    <color name="ui_error">@color/ui_tv_error</color>
+    <color name="ui_ok">@color/ui_tv_ok</color>
+    <color name="ui_dialog_surface">@color/ui_tv_dialog_surface</color>
+    <color name="ui_scrim">@color/ui_tv_scrim</color>
+    <color name="ui_nav_scrim">@color/ui_tv_nav_scrim</color>
+    <color name="ui_status_scrim">@color/ui_tv_status_scrim</color>
+    <color name="ui_focus_glow">@color/ui_tv_focus_glow</color>
+
+    <!-- 旧令牌别名跟随 TV 色板 -->
+    <color name="background">@color/ui_bg_top</color>
+    <color name="background_2">@color/ui_surface_sunken</color>
+    <color name="surface">@color/ui_surface</color>
+    <color name="surface_2">@color/ui_surface_raised</color>
+    <color name="card">@color/ui_surface</color>
+    <color name="card_focus">@color/ui_surface_raised</color>
+    <color name="text_primary">@color/ui_text_primary</color>
+    <!-- 播放页遗留引用保持原值，不随 TV 色板变化 -->
+    <color name="text_secondary">#FF8E8E93</color>
+    <color name="text_hint">#FF6E6E73</color>
+    <color name="scrim">@color/ui_scrim</color>
+    <color name="divider">@color/ui_border</color>
+    <color name="border">@color/ui_border</color>
+    <color name="border_strong">@color/ui_border_strong</color>
+</resources>

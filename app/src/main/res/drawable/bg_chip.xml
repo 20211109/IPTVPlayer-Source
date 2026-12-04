@@ -1,38 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    分类胶囊（全部 / 央视 / 卫视 …）：焦点与选中必须一眼分开。
-    焦点 = 白色光晕 + 3dp 纯白边；选中 = 深灰底 + 1.5dp 淡白边。
+    分类胶囊：选中 = 白底黑字；未选中 = ui_surface_sunken + 16/20% 白边；
+    TV 焦点 = 3dp 纯白描边（与导航、卡片同一套语言）。
 -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_focused="true">
         <layer-list>
             <item>
                 <shape android:shape="rectangle">
-                    <solid android:color="#66FFFFFF" />
-                    <corners android:radius="24dp" />
+                    <solid android:color="?attr/uiFocusGlow" />
+                    <corners android:radius="@dimen/chip_radius" />
                 </shape>
             </item>
             <item android:bottom="2dp" android:left="2dp" android:right="2dp" android:top="2dp">
                 <shape android:shape="rectangle">
-                    <solid android:color="#FF3A3A3C" />
-                    <corners android:radius="22dp" />
-                    <stroke android:color="#FFFFFFFF" android:width="3dp" />
+                    <solid android:color="?attr/uiSurfaceRaised" />
+                    <corners android:radius="@dimen/chip_radius" />
+                    <stroke android:color="@color/ui_focus_white" android:width="3dp" />
                 </shape>
             </item>
         </layer-list>
     </item>
     <item android:state_selected="true">
         <shape android:shape="rectangle">
-            <solid android:color="#FF2C2C2E" />
-            <corners android:radius="22dp" />
-            <stroke android:color="#66FFFFFF" android:width="1.5dp" />
+            <solid android:color="?attr/uiSelectedBg" />
+            <corners android:radius="@dimen/chip_radius" />
         </shape>
     </item>
     <item>
         <shape android:shape="rectangle">
-            <solid android:color="#FF1C1C1E" />
-            <corners android:radius="22dp" />
-            <stroke android:color="#1FD1D1D6" android:width="1dp" />
+            <solid android:color="?attr/uiSurfaceSunken" />
+            <corners android:radius="@dimen/chip_radius" />
+            <stroke android:color="?attr/uiBorder" android:width="1dp" />
         </shape>
     </item>
 </selector>

@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- 默认（手机）尺寸：更克制的留白与更清晰的字号层级 -->
-    <dimen name="page_padding">14dp</dimen>
-    <dimen name="page_padding_top">14dp</dimen>
+    <dimen name="page_padding">16dp</dimen>
+    <dimen name="page_padding_top">16dp</dimen>
     <!-- 手机迷你播放条：设计图一条窄条，不再是四行大卡 -->
     <dimen name="hero_height">64dp</dimen>
     <dimen name="hero_title">16sp</dimen>
-    <dimen name="hero_sub">11sp</dimen>
+    <dimen name="hero_sub">12sp</dimen>
     <!-- 「正在直播」标签：手机窄屏收紧，避免挤占频道名 -->
-    <dimen name="hero_badge_text">9sp</dimen>
+    <dimen name="hero_badge_text">10sp</dimen>
     <dimen name="hero_badge_pad_h">6dp</dimen>
     <dimen name="hero_badge_gap">6dp</dimen>
     <dimen name="section_title">15sp</dimen>
@@ -20,13 +20,13 @@
     <dimen name="card_name">15sp</dimen>
     <dimen name="card_name_min">11sp</dimen>
     <dimen name="card_name_gap">5dp</dimen>
-    <dimen name="card_badge">9sp</dimen>
-    <dimen name="card_meta">11sp</dimen>
-    <dimen name="chip_height">32dp</dimen>
-    <dimen name="chip_text">11sp</dimen>
-    <!-- 手机分组标签：5 个胶囊正好铺满一行（5*60+4*6=324dp） -->
+    <dimen name="card_badge">10sp</dimen>
+    <dimen name="card_meta">12sp</dimen>
+    <dimen name="chip_height">34dp</dimen>
+    <dimen name="chip_text">12sp</dimen>
+    <!-- 分组标签的最小宽度：内容自适应，四个汉字按文字宽度撑开，不再被 60dp 定宽折断 -->
     <dimen name="chip_width">60dp</dimen>
-    <dimen name="card_radius">20dp</dimen>
+    <dimen name="card_radius">14dp</dimen>
     <dimen name="stats_text">11sp</dimen>
     <dimen name="epg_next_text">11sp</dimen>
     <dimen name="hero_logo">44dp</dimen>
@@ -37,9 +37,9 @@
          保证「频道网格至少露出三行」而不用改布局结构 -->
     <dimen name="header_gap">4dp</dimen>
     <dimen name="hero_gap">8dp</dimen>
-    <dimen name="section_gap">8dp</dimen>
+    <dimen name="section_gap">12dp</dimen>
     <dimen name="chips_gap">8dp</dimen>
-    <dimen name="card_margin">4dp</dimen>
+    <dimen name="card_margin">8dp</dimen>
     <dimen name="hero_title_gap">8dp</dimen>
     <dimen name="hero_sub_gap">2dp</dimen>
     <dimen name="hero_epg_gap">10dp</dimen>
@@ -61,11 +61,13 @@
     <dimen name="tabs_margin_top">20dp</dimen>
 
     <!-- 手机端顶部「直播」标题 -->
-    <dimen name="page_title_text">22sp</dimen>
+    <dimen name="page_title_text">24sp</dimen>
     <dimen name="page_title_gap">8dp</dimen>
 
     <!-- 1.89 导航占用的空间：手机底部条 / 电视左侧条 -->
     <dimen name="phone_nav_height">56dp</dimen>
+    <!-- 列表底部留白 = 常规 24dp + 悬浮导航 56dp；手势条 insets 在代码里另外叠加 -->
+    <dimen name="list_bottom_pad">72dp</dimen>
     <dimen name="tv_nav_width">132dp</dimen>
     <!-- TV 左侧导航胶囊：四项同尺寸 -->
     <dimen name="tv_nav_capsule_w">116dp</dimen>
@@ -75,8 +77,17 @@
     <dimen name="tv_header_title">22sp</dimen>
     <dimen name="tv_header_sub">13sp</dimen>
     <dimen name="tv_search_icon">32dp</dimen>
-    <dimen name="tv_nav_text">17sp</dimen>
-    <dimen name="tv_status_height">52dp</dimen>
+    <dimen name="tv_nav_text">18sp</dimen>
+    <dimen name="tv_status_height">56dp</dimen>
     <dimen name="tv_status_pad">24dp</dimen>
-    <dimen name="tv_status_text">13sp</dimen>
+    <dimen name="tv_status_text">15sp</dimen>
+
+    <!-- ===== 最终方案新增：组件圆角 / 字号令牌（手机方案 1） ===== -->
+    <dimen name="chip_radius">17dp</dimen>
+    <dimen name="input_radius">14dp</dimen>
+    <dimen name="dialog_radius">20dp</dimen>
+    <dimen name="logo_radius">12dp</dimen>
+    <dimen name="nav_icon_size">22dp</dimen>
+    <dimen name="setting_label_text">14sp</dimen>
+    <dimen name="setting_value_text">13sp</dimen>
 </resources>

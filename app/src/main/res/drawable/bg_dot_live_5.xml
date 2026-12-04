@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 手机播放中红点：5dp（TV 用 6dp 的 bg_dot_live） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <size android:width="5dp" android:height="5dp" />
+    <solid android:color="?attr/uiLive" />
+</shape>

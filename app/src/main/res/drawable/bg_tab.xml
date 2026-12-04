@@ -1,29 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 顶部标签背景：当前页蓝底白字，其余白底深灰字，聚焦蓝描边 -->
+<!-- 顶部标签：选中白底黑字（文字 selector 在 color/tab_text_color.xml），未选 ui_surface_sunken -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_selected="true">
         <shape android:shape="rectangle">
-            <solid android:color="#FFE84643" />
+            <solid android:color="?attr/uiSelectedBg" />
             <corners android:radius="20dp" />
         </shape>
     </item>
     <item android:state_focused="true">
         <shape android:shape="rectangle">
-            <solid android:color="#EBFFFFFF" />
-            <stroke android:width="2dp" android:color="#FFE84643" />
-            <corners android:radius="20dp" />
-        </shape>
-    </item>
-    <item android:state_pressed="true">
-        <shape android:shape="rectangle">
-            <solid android:color="#FF2C2C2E" />
+            <solid android:color="?attr/uiSurfaceRaised" />
+            <stroke android:width="3dp" android:color="@color/ui_focus_white" />
             <corners android:radius="20dp" />
         </shape>
     </item>
     <item>
         <shape android:shape="rectangle">
-            <solid android:color="#EBFFFFFF" />
-            <stroke android:width="1dp" android:color="#FF3A3A3C" />
+            <solid android:color="?attr/uiSurfaceSunken" />
+            <stroke android:width="1dp" android:color="?attr/uiBorder" />
             <corners android:radius="20dp" />
         </shape>
     </item>

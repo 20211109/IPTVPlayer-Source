@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    手机底部导航文字：选中 #F5F5F7，未选中 #9A9AA0（方案 3.1）。
+    用语义令牌，手机/TV 色板自动分流。
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_selected="true" android:color="@color/ui_selected_bg" />
+    <item android:color="@color/ui_text_tertiary" />
+</selector>

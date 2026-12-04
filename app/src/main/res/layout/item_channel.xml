@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    TV 大屏频道卡（设计图：大屏直播频道布局）
-    横向排版：左侧彩色台标方块 + 右侧频道名 / 当前节目，单屏 5×4。
-    焦点态描边由 bg_channel_card 给出（3dp 白框），配合 focus_scale 放大到 1.10。
+    TV 频道卡（最终方案 4.2 · 亮灰）。
+    80dp 高、12dp 圆角、台标 40dp，5 列 × 4 行。
+    卡片内不显示星标（收藏走长按菜单）；红色只给正在播放的频道：
+    3dp 红条 + 6dp 红点。焦点 3dp 纯白描边由 bg_channel_card 给出。
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -16,15 +17,24 @@
     android:focusable="true"
     android:stateListAnimator="@animator/focus_scale">
 
+    <View
+        android:id="@+id/playStripe"
+        android:layout_width="3dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="start|center_vertical"
+        android:background="@drawable/bg_play_stripe"
+        android:visibility="gone" />
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="12dp"
-        android:paddingEnd="8dp">
+        android:paddingEnd="12dp"
+        android:paddingTop="10dp"
+        android:paddingBottom="10dp">
 
-        <!-- 台标方块：本地绘制图兜底，网络台标异步覆盖 -->
         <FrameLayout
             android:layout_width="@dimen/card_logo_size"
             android:layout_height="@dimen/card_logo_size"
@@ -38,7 +48,7 @@
                 android:text="C"
                 android:textSize="18sp"
                 android:textStyle="bold"
-                android:textColor="@color/text_primary"
+                android:textColor="@color/ui_text_primary"
                 android:visibility="gone" />
 
             <ImageView
@@ -50,7 +60,6 @@
                 android:scaleType="fitCenter" />
         </FrameLayout>
 
-        <!-- 频道名 + 当前节目 -->
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
@@ -67,7 +76,7 @@
                 android:includeFontPadding="false"
                 android:maxLines="1"
                 android:text="CCTV1"
-                android:textColor="@color/text_primary"
+                android:textColor="@color/ui_text_primary"
                 android:textSize="@dimen/card_name"
                 android:textStyle="bold"
                 app:autoSizeMaxTextSize="@dimen/card_name"
@@ -75,43 +84,48 @@
                 app:autoSizeStepGranularity="1sp"
                 app:autoSizeTextType="uniform" />
 
-            <TextView
-                android:id="@+id/tvGroup"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="新闻联播 · 19:00"
-                android:textColor="@color/text_secondary"
-                android:textSize="@dimen/card_meta" />
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <TextView
+                    android:id="@+id/tvGroup"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:minWidth="0dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="新闻联播 · 19:00"
+                    android:textColor="@color/ui_text_secondary"
+                    android:textSize="@dimen/card_meta" />
+
+                <TextView
+                    android:id="@+id/tvScore"
+                    android:layout_width="6dp"
+                    android:layout_height="6dp"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_dot_live"
+                    android:visibility="gone" />
+            </LinearLayout>
         </LinearLayout>
 
-        <!-- 收藏星标：按用户要求保留，但缩小到 20dp，不抢频道名位置 -->
+        <!-- TV 卡片不展示星标（方案 4.2）：保留 ID 供适配器共用绑定，尺寸压到 1dp 不占空间 -->
         <ImageView
             android:id="@+id/ivStar"
-            android:layout_width="20dp"
-            android:layout_height="20dp"
-            android:layout_marginStart="6dp"
-            android:clickable="true"
-            android:contentDescription="@string/favorite_add"
-            android:focusable="true"
-            android:padding="1dp"
-            android:src="@drawable/ic_star_off_shape" />
+            android:layout_width="1dp"
+            android:layout_height="1dp"
+            android:visibility="gone"
+            android:contentDescription="@string/favorite_add" />
     </LinearLayout>
 
-    <!-- 序号与直播标识：TV 设计图卡片不展示，保留 ID 供适配器共用绑定逻辑 -->
     <TextView
         android:id="@+id/tvNumber"
         android:layout_width="1dp"
         android:layout_height="1dp"
         android:text="1"
-        android:visibility="gone" />
-
-    <TextView
-        android:id="@+id/tvScore"
-        android:layout_width="1dp"
-        android:layout_height="1dp"
-        android:text="直播"
         android:visibility="gone" />
 </FrameLayout>

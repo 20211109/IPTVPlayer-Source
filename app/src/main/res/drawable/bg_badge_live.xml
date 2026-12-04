@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 「直播中」标识：设计图里状态红只出现在这里 -->
+<!--
+    直播中标识：不再是整块红胶囊（一屏一个红）。
+    作为 5/6dp 红点使用时只认 solid；hero 卡上的文字标由红点 + 次级文字组成。
+-->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="rectangle">
-    <solid android:color="#FFE84643" />
-    <corners android:radius="10dp" />
+    android:shape="oval">
+    <size android:width="6dp" android:height="6dp" />
+    <solid android:color="?attr/uiLive" />
 </shape>

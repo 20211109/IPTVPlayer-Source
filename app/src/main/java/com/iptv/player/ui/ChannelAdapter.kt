@@ -29,15 +29,35 @@ class ChannelAdapter(
     private val items = mutableListOf<Channel>()
     private var numberOffset = 0
     private var phoneLayout = false
+    /** 当前正在播放的频道：只有它有红条+红点（方案原则「一屏一个红」） */
+    private var playingName: String? = null
     /** 加载失败的台标地址，避免滚动时反复请求同一个坏链接 */
     private val failedLogos = mutableSetOf<String>()
 
-    fun submitList(list: List<Channel>, numberOffset: Int = 0, phoneLayout: Boolean = false) {
+    fun submitList(
+        list: List<Channel>,
+        numberOffset: Int = 0,
+        phoneLayout: Boolean = false,
+        playingName: String? = this.playingName
+    ) {
         this.numberOffset = numberOffset
         this.phoneLayout = phoneLayout
+        this.playingName = playingName
         items.clear()
         items.addAll(list)
         notifyDataSetChanged()
+    }
+
+    /** 播放频道变化时只刷新旧项与新项，不整表重排（保住 TV 遥控器焦点） */
+    fun setPlayingChannel(name: String?) {
+        if (playingName == name) return
+        val previous = playingName
+        playingName = name
+        listOf(previous, name).forEach { target ->
+            if (target == null) return@forEach
+            val idx = items.indexOfFirst { it.normalizedName() == target }
+            if (idx >= 0) notifyItemChanged(idx)
+        }
     }
 
     /** 收藏状态变化后只刷新受影响的那一项，避免整表重排丢失焦点 */
@@ -58,6 +78,7 @@ class ChannelAdapter(
         val name: TextView = view.findViewById(R.id.tvName)
         val group: TextView = view.findViewById(R.id.tvGroup)
         val score: TextView = view.findViewById(R.id.tvScore)
+        val playStripe: View = view.findViewById(R.id.playStripe)
         val star: ImageView = view.findViewById(R.id.ivStar)
         /** 分组 + 直播标识所在整行 */
         val metaRow: View = view.findViewById<View>(R.id.tvGroup).parent as View
@@ -79,13 +100,11 @@ class ChannelAdapter(
 
         bindLogo(holder, ch)
 
-        // 有线路就显示「直播中」，无线路隐藏
-        if (ch.sources.isEmpty()) {
-            holder.score.visibility = View.GONE
-        } else {
-            holder.score.visibility = View.VISIBLE
-            holder.score.text = holder.itemView.context.getString(R.string.live_badge)
-        }
+        // 一屏一个红：只有正在播放的频道显示 3dp 红条 + 5/6dp 红点。
+        // 原来「有线路就显示直播中」会让 20 个频道全是红标，红色失去语义。
+        val playing = ch.sources.isNotEmpty() && playingName?.let { ch.normalizedName() == it } == true
+        holder.playStripe.visibility = if (playing) View.VISIBLE else View.GONE
+        holder.score.visibility = if (playing) View.VISIBLE else View.GONE
 
         val fav = favorites?.isFavorite(ch) == true
         holder.star.isSelected = fav

@@ -1,22 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    冷灰底：中心略提亮，四周压暗一档。
-
-    1.85 之前用的是接近纯白的线性渐变（#F2F4F7 → #F7F9FC），整体偏亮，
-    大面积铺在手机上有点刺眼。这里整体下降一档，并改成径向：中心亮、四周暗，
-    既缓解刺眼，也给上层半透卡片留出可透出的明暗差
-    （底色若是完全均匀的，卡片透与不透在屏幕上根本看不出区别）。
-
-    中心停在 #EFF3F9 而不是更白：卡片是 92% 白，压在中心区约 #FDFDFF、
-    压在角落里约 #FBFBFE，卡片会随位置有极细微的明暗变化 —— 这就是「玻璃片」的观感来源。
+    最终方案：页面底用纵向渐变（顶部 -> 底部只差 6-8 级），
+    手机 #24262B -> #1E2025 / TV #373B42 -> #2F333A。
+    去掉原来的大面积径向渐变，减少低端面板色带。
 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
     <gradient
-        android:type="radial"
-        android:centerX="0.5"
-        android:centerY="0.38"
-        android:gradientRadius="1400dp"
-        android:startColor="#FF17171A"
-        android:endColor="#FF08080A" />
+        android:type="linear"
+        android:angle="270"
+        android:startColor="?attr/uiBgTop"
+        android:endColor="?attr/uiBgBottom" />
 </shape>

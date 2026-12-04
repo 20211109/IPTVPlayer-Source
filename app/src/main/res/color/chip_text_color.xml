@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    分类胶囊文字：选中态是白底，必须配黑字；未选中跟随次级文字。
+    TV 焦点态由 3dp 白框表达，文字不再用红色。
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_selected="true" android:color="@color/ui_selected_text" />
+    <item android:color="@color/ui_text_secondary" />
+</selector>
