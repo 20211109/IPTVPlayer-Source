@@ -447,10 +447,15 @@ class PlayerManager(
                         4,
                         FFMPEG_SKIP_FRAME_NONREF,
                         FFMPEG_SKIP_LOOP_FILTER_ALL,
-                        if (preferSoftware) FFMPEG_LOWRES_HALF else 0
+                        if (preferSoftware) FFMPEG_LOWRES_HALF else 0,
+                        // 软解优先档：无条件 HANDLED 参选；自动档只让 HEVC 抢在硬解前面，
+                        // 其余编码降为 EXCEEDS，硬解能播就归硬解（避免软解白烧 CPU 拖出缓冲）
+                        preferSoftware
                     )
-                    // 软解优先插到最后一个系统渲染器之前；自动档追加到最后作兜底
-                    val index = if (preferSoftware && out.isNotEmpty()) out.size - 1 else out.size
+                    // 软解优先插到最前面（索引 0），自动档追加到最后只作兜底。
+                    // Exo 选渲染器只比 supportsFormat 的分数，平手时保留先注册的那个，
+                    // 所以「插到硬解前面」是软解档能真正生效的唯一手段。
+                    val index = if (preferSoftware) 0 else out.size
                     out.add(index, renderer)
                 } catch (t: Throwable) {
                     // FFmpeg so 加载失败：保持原有硬解 + VLC 兜底路径，不影响起播

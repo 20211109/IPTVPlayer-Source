@@ -194,6 +194,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvEmpty: TextView
     private lateinit var progressBar: ProgressBar
     private lateinit var tvStats: TextView
+    /** 调试行：与 tvStats 分开，避免被 setStatus() 的状态文字覆盖 */
+    private lateinit var tvDebug: TextView
     private lateinit var tvPlayerTitle: TextView
     private lateinit var tvChannelCount: TextView
     private lateinit var groupContainer: LinearLayout
@@ -325,6 +327,7 @@ class MainActivity : AppCompatActivity() {
         ivHeroLogo = findViewById(R.id.ivHeroLogo)
         dotStatus = findViewById(R.id.dotStatus)
         statsBar = findViewById(R.id.statsBar)
+        tvDebug = findViewById(R.id.tvDebug)
         topPanel = findViewById(R.id.topPanel)
         btnRow = findViewById(R.id.btnRow)
         pbLoading = findViewById(R.id.pbLoading)
@@ -1770,10 +1773,12 @@ class MainActivity : AppCompatActivity() {
                 }
             },
             onStats = { buffers, dropped, bw ->
-                // 丢帧回调非常频繁，未开启状态条时不要往主线程丢任务，避免播放时掉帧
+                // 丢帧回调非常频繁，未开启调试行时不要往主线程丢任务，避免播放时掉帧。
+                // 写 tvDebug 而不是 tvStats：tvStats 归 setStatus() 独占，两者共用会被互相覆盖。
                 if (playSettings.showStats) {
                     runOnUiThread {
-                        tvStats.text = "缓冲：$buffers · 丢帧：$dropped · $bw Kbps"
+                        tvDebug.text = "缓冲：$buffers · 丢帧：$dropped · $bw Kbps"
+                        if (tvDebug.visibility != View.VISIBLE) tvDebug.visibility = View.VISIBLE
                     }
                 }
             },
@@ -1888,6 +1893,7 @@ class MainActivity : AppCompatActivity() {
         stallDetector = sd
         applyVideoLayout()
         statsBar.visibility = View.VISIBLE
+        tvDebug.visibility = if (playSettings.showStats) View.VISIBLE else View.GONE
     }
 
     /**
@@ -2818,10 +2824,10 @@ class MainActivity : AppCompatActivity() {
         overlayVisible = false
         // 焦点若停在按钮上，收起来后必须交还，否则遥控器按「确定」会落空
         (currentFocus as? Button)?.clearFocus()
-        // 状态条一起收：它是「播放中／缓冲中」这类运行信息，同样不该长期压在画面上。
-        // （设置里的「显示调试信息」只决定状态条里写不写缓冲/丢帧，不影响自动隐藏；
-        //   否则开了调试就等于这条永远收不掉，用户看到的就是「只有它没隐藏」）
-        statsBar.visibility = View.GONE
+        // 状态条随信息条一起收：它是「播放中／缓冲中」这类运行信息，不该长期压在画面上。
+        // 例外：开了「显示调试信息」就保留 —— 调试行本来就是为了持续观察，
+        // 跟着一起收起等于开了也看不到，这正是「开了调试却看不到数字」的直接原因。
+        statsBar.visibility = if (playSettings.showStats) View.VISIBLE else View.GONE
         topPanel.animate().cancel()
         topPanel.animate().alpha(0f).setDuration(200L).withEndAction {
             if (!overlayVisible) topPanel.visibility = View.INVISIBLE
@@ -3107,6 +3113,7 @@ class MainActivity : AppCompatActivity() {
 
                 HttpCompat.allowInsecureTls = playSettings.insecureTls
                 statsBar.visibility = if (playSettings.showStats) View.VISIBLE else View.GONE
+                tvDebug.visibility = if (playSettings.showStats) View.VISIBLE else View.GONE
 
                 val engineNow = listOf(
                     playSettings.stallWindowS, playSettings.stallCount, playSettings.stallCooldownS,

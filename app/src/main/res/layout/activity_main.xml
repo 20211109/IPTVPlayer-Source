@@ -550,13 +550,34 @@
                     android:background="@drawable/bg_dot_green"
                     android:layout_marginEnd="8dp" />
 
-                <TextView
-                    android:id="@+id/tvStats"
+                <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="@string/stats_placeholder"
-                    android:textSize="@dimen/stats_text"
-                    android:textColor="@color/green" />
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tvStats"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/stats_placeholder"
+                        android:textSize="@dimen/stats_text"
+                        android:textColor="@color/green" />
+
+                    <!--
+                        调试行：单独一个 TextView，不复用 tvStats。
+                        原因：setStatus() 会把「线路 1/15 · 缓冲中…」写进 tvStats，
+                        而调试数字原先也写同一个控件，两者互相覆盖 ——
+                        恰恰在缓冲的时候状态文字赢，数字就看不见了。
+                    -->
+                    <TextView
+                        android:id="@+id/tvDebug"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:textSize="@dimen/stats_text"
+                        android:textColor="@color/text_secondary"
+                        android:visibility="gone" />
+                </LinearLayout>
             </LinearLayout>
 
         </LinearLayout>

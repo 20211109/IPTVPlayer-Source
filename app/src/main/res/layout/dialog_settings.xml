@@ -117,6 +117,13 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:text="开启后播放页顶部常驻一行「缓冲：18 · 丢帧：3 · 4200 Kbps」，不随信息条自动收起。缓冲反复掉到 0~2 秒而丢帧不涨 = 加载跟不上（源或网络）；缓冲很足但丢帧持续暴涨 = 解码跟不上。"
+            android:textSize="11sp"
+            android:textColor="@color/text_hint" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:text="画面与解码"
             android:textSize="15sp"
