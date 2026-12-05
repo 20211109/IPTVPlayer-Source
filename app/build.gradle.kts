@@ -1,6 +1,6 @@
 plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.android")
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
 }
 
 android {
@@ -27,8 +27,8 @@ android {
         // minSdk 21：覆盖 Android 5.0 起的电视盒子/老电视（Media3、Coil、AndroidX 的最低要求）
         minSdk = 21
         targetSdk = 35
-        versionCode = 240
-        versionName = "1.240"
+        versionCode = 241
+        versionName = "1.241"
 
         ndk {
             // 只打真机 ABI：x86/x86_64 仅模拟器用，armeabi(ARMv5) 早已淘汰。
@@ -79,27 +79,26 @@ android {
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.appcompat:appcompat:1.7.0")
-    implementation("com.google.android.material:material:1.12.0")
-    implementation("androidx.constraintlayout:constraintlayout:2.2.0")
-    implementation("androidx.recyclerview:recyclerview:1.3.2")
-    implementation("androidx.cardview:cardview:1.0.0")
-    implementation("androidx.activity:activity-ktx:1.9.3")
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.appcompat)
+    implementation(libs.material)
+    implementation(libs.androidx.constraintlayout)
+    implementation(libs.androidx.recyclerview)
+    implementation(libs.androidx.cardview)
+    implementation(libs.androidx.activity.ktx)
 
     // 生命周期 / 协程
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.6")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.viewmodel.ktx)
+    implementation(libs.kotlinx.coroutines.android)
 
     // Media3 ExoPlayer（含 HLS / LL-HLS）
-    // 1.7.1：与下面的 nextlib FFmpeg 渲染器版本配套（该库按 media3 版本号发布）
-    val media3 = "1.7.1"
-    implementation("androidx.media3:media3-exoplayer:$media3")
-    implementation("androidx.media3:media3-exoplayer-hls:$media3")
-    implementation("androidx.media3:media3-ui:$media3")
-    implementation("androidx.media3:media3-common:$media3")
-    implementation("androidx.media3:media3-datasource-okhttp:$media3")
+    // 版本由版本目录统一管理：与下面的 nextlib FFmpeg 渲染器版本配套（该库按 media3 版本号发布）
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.exoplayer.hls)
+    implementation(libs.androidx.media3.ui)
+    implementation(libs.androidx.media3.common)
+    implementation(libs.androidx.media3.datasource.okhttp)
 
     // FFmpeg 渲染器（音频 + 视频）改为本地源码 + 预编译 so，不再依赖官方 aar。
     //
@@ -122,33 +121,36 @@ dependencies {
     // 「有画面没声音」正是它造成的。VLC 的 FFmpeg 是完整构建，mp2/AC-3/E-AC-3/DTS 全覆盖。
     // 版本锁 3.6.5：3.7.x 的 aar 声明 minCompileSdk=36，而本项目 compileSdk 35 / AGP 8.5.2，
     // 升级会直接构建失败；3.6.5 的 minCompileSdk=1，API 与 3.7.x 完全一致。
-    implementation("org.videolan.android:libvlc-all:3.6.5")
+    implementation(libs.libvlc.all)
 
     // 网络
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation(libs.okhttp)
 
     // 局域网配对 HTTP 服务
-    implementation("org.nanohttpd:nanohttpd:2.3.1")
+    implementation(libs.nanohttpd)
 
     // 图片加载（台标 / 二维码）
-    implementation("io.coil-kt:coil:2.6.0")
+    implementation(libs.coil)
 
     // 二维码生成（局域网配对页 / 手机填写页展示的二维码）
-    implementation("com.google.zxing:core:3.5.3")
+    implementation(libs.zxing.core)
     // 相机扫码：CameraX 取景 + MLKit 识别。
     // 不用 zxing 自带的 CaptureActivity：它只能对「取景框裁剪出来的那小块」解码，
     // 框一小就必须把码精确怼进框里，反而更难扫。MLKit 是对整帧识别，
     // 取景框只当视觉引导，框外一点也能认出来，弱光/反光/斜着拿都明显更稳。
-    implementation("androidx.camera:camera-core:1.3.4")
-    implementation("androidx.camera:camera-camera2:1.3.4")
-    implementation("androidx.camera:camera-lifecycle:1.3.4")
-    implementation("androidx.camera:camera-view:1.3.4")
-    implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    implementation(libs.androidx.camera.core)
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
+    implementation(libs.mlkit.barcode.scanning)
 
     // Java 8+ API 脱糖（老系统兼容）
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")
+    coreLibraryDesugaring(libs.desugar.jdk.libs)
 
     // nextlib 源码里 FfmpegLibrary 用了 @MonotonicNonNull 做空值静态分析，
     // 只参与编译期检查、不进 APK，所以用 compileOnly。
-    compileOnly("org.checkerframework:checker-qual:3.42.0")
+    compileOnly(libs.checker.qual)
+
+    // 核心逻辑单元测试（纯 JVM，不依赖 Android 框架）
+    testImplementation(libs.junit)
 }

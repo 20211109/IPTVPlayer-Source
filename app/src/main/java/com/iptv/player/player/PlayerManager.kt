@@ -130,10 +130,10 @@ class PlayerManager(
         private const val SWITCH_EXHAUSTED_NOTIFY_INTERVAL_MS = 60_000L
         /**
          * 起播看门狗：每次切换线路后这么久还没出画面，就判定这条线路无响应，自动换下一条。
-         * 旧实现只在界面 openChannel 时布防一次，播放器内部换线后没人重新布防，
-         * 新线路一旦始终不出画面就会永久黑屏——这是「自动换源不生效」的主因。
+         * 首轮 12 秒快速换线，所有线路试过一轮后的重试轮放宽到 20 秒，给弱源留余量。
          */
-        private const val START_TIMEOUT_MS = 20_000L
+        private const val START_TIMEOUT_FIRST_MS = 12_000L
+        private const val START_TIMEOUT_RETRY_MS = 20_000L
         /** 所有线路都试过仍失败时，最多重新尝试几轮：既不轻易放弃，也不会死循环 */
         private const val MAX_STARTUP_ROUNDS = 2
         /**
@@ -1014,8 +1014,12 @@ class PlayerManager(
             return
         }
         mainHandler.removeCallbacks(startWatchdogRunnable)
-        mainHandler.postDelayed(startWatchdogRunnable, START_TIMEOUT_MS)
+        mainHandler.postDelayed(startWatchdogRunnable, startTimeoutMs())
     }
+
+    /** 首轮起播 12 秒快速换线；重试轮 20 秒，避免弱源被误杀 */
+    private fun startTimeoutMs(): Long =
+        if (startupRounds == 0) START_TIMEOUT_FIRST_MS else START_TIMEOUT_RETRY_MS
 
     /** 当前线路是否已经成功出过画面（给 UI 判断看门狗是否需要兜底） */
     fun hasPlayed(): Boolean = hasEverPlayed
@@ -1470,7 +1474,7 @@ class PlayerManager(
         // 旧实现只在 MainActivity.openChannel 布防一次，播放器内部换线后没有兜底，
         // 新线路若始终不出画面就会一直黑屏，自动换源表现为「只换一次就停住」。
         mainHandler.removeCallbacks(startWatchdogRunnable)
-        mainHandler.postDelayed(startWatchdogRunnable, START_TIMEOUT_MS)
+        mainHandler.postDelayed(startWatchdogRunnable, startTimeoutMs())
         // 切源后按当前策略设置音频轨（「仅视频」或已触发音频兼容回退时关闭）
         applyAudioEnabled(!videoOnlyRequested && !audioCompatApplied)
 
@@ -1534,7 +1538,7 @@ class PlayerManager(
     }
 
     /**
-     * 起播看门狗：切源后 [START_TIMEOUT_MS] 仍未出画面，判定该线路无响应，自动换下一条。
+     * 起播看门狗：切源后 [startTimeoutMs] 仍未出画面，判定该线路无响应，自动换下一条。
      * 成功出画面时会在 onPlaybackStateChanged(READY) 撤销，因此不会打断正常播放。
      */
     private fun checkStartTimeout() {

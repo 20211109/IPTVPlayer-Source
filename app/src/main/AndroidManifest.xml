@@ -35,6 +35,7 @@
     </queries>
 
     <application
+        android:name=".IptvApp"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:banner="@drawable/tv_banner"
