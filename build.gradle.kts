@@ -1,5 +1,5 @@
-// 顶层构建文件：声明全项目共用的插件版本（不应用到根项目）
+// 顶层构建文件：插件版本统一由 gradle/libs.versions.toml 提供（不应用到根项目）
 plugins {
-    id("com.android.application") version "8.5.2" apply false
-    id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+    alias(libs.plugins.android.application) apply false
+    alias(libs.plugins.kotlin.android) apply false
 }
