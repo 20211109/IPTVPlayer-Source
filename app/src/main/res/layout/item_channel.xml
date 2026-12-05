@@ -14,8 +14,7 @@
     android:background="@drawable/bg_channel_card"
     android:clipChildren="false"
     android:clickable="true"
-    android:focusable="true"
-    android:stateListAnimator="@animator/focus_scale">
+    android:focusable="true">
 
     <View
         android:id="@+id/playStripe"

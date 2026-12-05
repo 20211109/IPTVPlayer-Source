@@ -880,10 +880,11 @@
             android:layout_width="@dimen/tv_nav_capsule_w"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:gravity="center"
+            android:gravity="start|center_vertical"
             android:includeFontPadding="false"
             android:maxLines="2"
             android:text=""
+            android:textAlignment="viewStart"
             android:textColor="@color/ui_text_primary"
             android:textSize="@dimen/tv_nav_channel_text"
             android:textStyle="bold"
@@ -912,7 +913,8 @@
             android:layout_height="wrap_content"
             android:text="@string/tv_status_focus"
             android:textSize="@dimen/tv_status_text"
-            android:textColor="@color/ui_text_secondary" />
+            android:textColor="@color/ui_text_secondary"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/tvStatusFocus"
@@ -924,7 +926,8 @@
             android:textStyle="bold"
             android:textColor="@color/ui_text_primary"
             android:maxLines="1"
-            android:ellipsize="end" />
+            android:ellipsize="end"
+            android:visibility="gone" />
 
         <!-- 节目名长度不可控：给 weight=1 + width=0dp，让它自己吃掉剩余宽度并省略，
              而不是把右侧「OK 播放/确认」那排按键提示挤出屏幕。
