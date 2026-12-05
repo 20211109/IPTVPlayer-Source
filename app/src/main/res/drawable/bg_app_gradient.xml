@@ -1,14 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    最终方案：页面底用纵向渐变（顶部 -> 底部只差 6-8 级），
-    手机 #24262B -> #1E2025 / TV #373B42 -> #2F333A。
-    去掉原来的大面积径向渐变，减少低端面板色带。
+    页面底：纯色，不用渐变。
+    原来纵向渐变（手机 #24262B -> #1E2025 / TV #373B42 -> #2F333A）只差 6-8 级，
+    但卡片多的栏目（全部/央视）几乎铺满列表、卡片少的栏目露出更多深底，
+    同一屏里「列表区」和上下区域看起来是两种底色。改成纯色后，
+    无论哪个栏目、滚到哪个位置，底色完全一致。
+    文件名沿用 bg_app_gradient 以免改动所有引用处。
 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <gradient
-        android:type="linear"
-        android:angle="270"
-        android:startColor="?attr/uiBgTop"
-        android:endColor="?attr/uiBgBottom" />
+    <solid android:color="?attr/uiBgTop" />
 </shape>

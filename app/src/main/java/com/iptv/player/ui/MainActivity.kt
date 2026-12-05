@@ -355,7 +355,9 @@ class MainActivity : AppCompatActivity() {
         adapter = ChannelAdapter(
             onChannelClick = { openChannel(it) },
             onChannelFocus = { updateHero(it) },
-            onChannelLongClick = { showLogoEditor(it) },
+            // TV 遥控器焦点落在卡片主体上，方向键到不了星标（按 OK 直接开频道），
+            // 所以 TV 收藏走「长按卡片 → 菜单选收藏/取消收藏」；手机仍可直接点星标。
+            onChannelLongClick = { showChannelActions(it) },
             favorites = favorites,
             onFavoriteClick = { toggleFavorite(it) },
             programOf = { cachedProgram(it) }
@@ -2995,6 +2997,31 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 长按频道：手动修改台标链接 */
+    /**
+     * 频道操作菜单：TV 遥控器长按频道卡时弹出。
+     *
+     * 为什么收藏要走这里：遥控器焦点只能落在卡片主体（FrameLayout）上，
+     * 卡片右侧的收藏星标虽然在布局里可见，但方向键永远移不到它上面，
+     * 按 OK 只会直接开频道 —— 表现就是「TV 端无法收藏」。
+     * 手机端星标可以直接点，不受影响。
+     */
+    private fun showChannelActions(channel: Channel) {
+        val isFav = favorites.isFavorite(channel)
+        val actions = arrayOf(
+            getString(if (isFav) R.string.favorite_remove else R.string.favorite_add),
+            "修改台标"
+        )
+        AlertDialog.Builder(this)
+            .setTitle(channel.name)
+            .setItems(actions) { _, which ->
+                when (which) {
+                    0 -> toggleFavorite(channel)
+                    1 -> showLogoEditor(channel)
+                }
+            }
+            .show()
+    }
+
     private fun showLogoEditor(channel: Channel) {
         val input = EditText(this).apply {
             setText(channel.logoOverride)

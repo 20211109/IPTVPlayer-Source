@@ -4,22 +4,16 @@
     焦点 3dp 纯白描边；两者可叠加，不会互相抢。
 -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <!--
+        焦点态不再叠 uiFocusGlow（40% 白）打底：那层会把胶囊提亮成发白/偏紫，
+        和方案F的中性亮灰脱节。焦点只用 3dp 纯白描边表达，底色保持 raised 一档。
+    -->
     <item android:state_focused="true">
-        <layer-list>
-            <item>
-                <shape android:shape="rectangle">
-                    <solid android:color="?attr/uiFocusGlow" />
-                    <corners android:radius="26dp" />
-                </shape>
-            </item>
-            <item android:bottom="3dp" android:left="3dp" android:right="3dp" android:top="3dp">
-                <shape android:shape="rectangle">
-                    <solid android:color="?attr/uiSurfaceRaised" />
-                    <corners android:radius="26dp" />
-                    <stroke android:color="@color/ui_focus_white" android:width="3dp" />
-                </shape>
-            </item>
-        </layer-list>
+        <shape android:shape="rectangle">
+            <solid android:color="?attr/uiSurfaceRaised" />
+            <corners android:radius="26dp" />
+            <stroke android:color="@color/ui_focus_white" android:width="3dp" />
+        </shape>
     </item>
     <item android:state_selected="true">
         <shape android:shape="rectangle">
