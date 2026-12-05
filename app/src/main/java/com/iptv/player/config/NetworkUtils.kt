@@ -2,6 +2,7 @@ package com.iptv.player.config
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
 import java.net.Inet4Address
@@ -15,29 +16,38 @@ object NetworkUtils {
         "p2p", "tun", "tap", "dummy", "rmnet", "clat", "sit", "ip6tnl", "v4-", "ppp", "lo"
     )
 
+    /** 兼容旧调用：返回优先级最高的一个局域网地址 */
+    fun getLocalIp(context: Context): String? = getLocalIps(context).firstOrNull()
+
     /**
-     * 获取设备在局域网内的 IPv4 地址（用于生成配对二维码）。
+     * 返回设备所有可用的局域网 IPv4 地址，按「手机最可能连通」的顺序排序：
+     * Wi-Fi 优先 → 有线 → 其他。
      *
-     * 旧逻辑只看 Wi-Fi：电视用有线连接时 Wi-Fi 地址为 0，会退化成「遍历网卡取第一个
-     * 非回环地址」，可能拿到 Wi-Fi Direct（p2p0，常见 192.168.49.1）、VPN（tun0）等
-     * 手机根本访问不到的地址，表现就是「扫码后网页打不开」。
-     *
-     * 现在优先取系统「当前活动网络」的地址（有线/无线都覆盖），再按接口名过滤兜底。
-     * 返回 null 表示没找到可用的局域网地址，调用方应提示用户而不是显示一个假地址。
+     * 电视可能同时插着网线、连着 Wi-Fi，两者不一定在同一个网段。
+     * 旧逻辑只返回一个地址，一旦选中有线而手机连的是 Wi-Fi，扫码就会打不开。
+     * 现在把全部地址交给弹窗，由用户按手机所在网段选择。
      */
-    fun getLocalIp(context: Context): String? {
-        // 1) 当前活动网络：Wi-Fi、有线、热点都会被系统标记为 active
+    fun getLocalIps(context: Context): List<String> {
+        val found = mutableListOf<Pair<String, Int>>()
+
+        fun add(ip: String?, priority: Int) {
+            if (ip.isNullOrBlank() || !isUsableIpv4(ip)) return
+            found.add(ip to priority)
+        }
+
+        // 1) 系统当前活动网络：Wi-Fi、有线、热点都会被标记为 active
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             try {
                 val cm = context.applicationContext
                     .getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
                 val network = cm?.activeNetwork
                 val lp = network?.let { cm?.getLinkProperties(it) }
-                lp?.linkAddresses
-                    ?.mapNotNull { it.address as? Inet4Address }
-                    ?.mapNotNull { it.hostAddress }
-                    ?.firstOrNull { isUsableIpv4(it) }
-                    ?.let { return it }
+                val caps = network?.let { cm?.getNetworkCapabilities(it) }
+                val priority =
+                    if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) 0 else 1
+                lp?.linkAddresses?.forEach { link ->
+                    add((link.address as? Inet4Address)?.hostAddress, priority)
+                }
             } catch (_: Exception) {
             }
         }
@@ -50,43 +60,38 @@ object NetworkUtils {
             @Suppress("DEPRECATION")
             val ip = wm?.connectionInfo?.ipAddress ?: 0
             if (ip != 0) {
-                val text = String.format(
-                    "%d.%d.%d.%d",
-                    ip and 0xff, (ip shr 8) and 0xff, (ip shr 16) and 0xff, (ip shr 24) and 0xff
+                add(
+                    String.format(
+                        Locale.US, "%d.%d.%d.%d",
+                        ip and 0xff, (ip shr 8) and 0xff, (ip shr 16) and 0xff, (ip shr 24) and 0xff
+                    ),
+                    0
                 )
-                if (isUsableIpv4(text)) return text
             }
         } catch (_: Exception) {
         }
 
-        // 3) 遍历网卡：跳过虚拟接口，优先无线/有线
+        // 3) 遍历网卡：跳过虚拟接口，无线排最前
         try {
             val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-            val candidates = mutableListOf<Pair<String, String>>()
             for (ni in interfaces) {
                 if (!ni.isUp || ni.isLoopback) continue
                 val name = ni.name.lowercase(Locale.ROOT)
                 if (VIRTUAL_IFACE_PREFIXES.any { name.startsWith(it) }) continue
+                val priority = when {
+                    name.startsWith("wlan") -> 0
+                    name.startsWith("eth") -> 1
+                    else -> 2
+                }
                 for (addr in ni.inetAddresses.toList()) {
-                    if (addr is Inet4Address) {
-                        addr.hostAddress?.let { candidates.add(name to it) }
-                    }
+                    if (addr is Inet4Address) add(addr.hostAddress, priority)
                 }
             }
-            candidates
-                .sortedBy { (name, _) ->
-                    when {
-                        name.startsWith("wlan") -> 0
-                        name.startsWith("eth") -> 1
-                        else -> 2
-                    }
-                }
-                .firstOrNull { isUsableIpv4(it.second) }
-                ?.let { return it.second }
         } catch (_: Exception) {
         }
 
-        return null
+        // 同分保持插入顺序，去重后返回
+        return found.sortedBy { it.second }.map { it.first }.distinct()
     }
 
     /** 可用的局域网地址：排除回环、链路本地，以及 Wi-Fi Direct 的默认网段 */

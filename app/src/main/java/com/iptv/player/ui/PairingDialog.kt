@@ -45,7 +45,10 @@ class PairingDialog(
         val pairHint = pageHint ?: context.getString(R.string.pairing_hint)
         val pairPlaceholder = inputHint ?: context.getString(R.string.hint_m3u)
         var bound: PairingServer? = null
-        for (port in 8899..8908) {
+        var boundPort = 0
+        // 端口 0 交给系统分配，避开固定 8899 可能被其他直播软件占用/拦截的问题；
+        // 万一系统分配失败，再退回固定端口段。
+        for (port in listOf(0, 8899, 8900, 8901, 8902)) {
             val candidate = PairingServer(
                 port = port,
                 onSubmit = { text, isUrl ->
@@ -58,8 +61,9 @@ class PairingDialog(
                 pageHint = pairHint,
                 urlPlaceholder = pairPlaceholder
             )
-            if (candidate.startSafely()) {
+            if (candidate.startSafely() && candidate.actualPort > 0) {
                 bound = candidate
+                boundPort = candidate.actualPort
                 break
             }
             candidate.stopSafely()
@@ -68,22 +72,47 @@ class PairingDialog(
 
         val tvUrl = findViewById<TextView>(R.id.tvPairUrl)
         val ivQr = findViewById<ImageView>(R.id.ivQr)
-        val ip = NetworkUtils.getLocalIp(context)
+        val ips = NetworkUtils.getLocalIps(context)
         val active = bound
         when {
-            active == null -> {
+            active == null || boundPort <= 0 -> {
                 // 不显示一个连不上的二维码，直接说明原因，手动输入仍可用
                 ivQr.setImageDrawable(null)
                 tvUrl.text = "配对服务启动失败：端口被占用或网络不可用，请重试，或在下方手动输入"
             }
-            ip.isNullOrBlank() -> {
+            ips.isEmpty() -> {
                 ivQr.setImageDrawable(null)
                 tvUrl.text = "没获取到电视的局域网 IP，请检查网络后重试，或在下方手动输入"
             }
             else -> {
-                val url = "http://$ip:${active.actualPort}"
-                tvUrl.text = url
-                ivQr.setImageBitmap(QrCodeGenerator.generate(url))
+                // 电视可能同时有 Wi-Fi 和有线两个地址，且不在同一网段。
+                // 默认用 Wi-Fi（手机最可能连的就是它），点一下 URL 可切换到另一个地址。
+                var index = 0
+                val render = {
+                    val ip = ips[index]
+                    val url = "http://$ip:$boundPort"
+                    ivQr.setImageBitmap(QrCodeGenerator.generate(url))
+                    val alternatives = ips
+                        .filterIndexed { i, _ -> i != index }
+                        .joinToString("\n") { "备用：http://$it:$boundPort" }
+                    tvUrl.text = buildString {
+                        append(url)
+                        if (alternatives.isNotEmpty()) {
+                            append("\n")
+                            append(alternatives)
+                        }
+                        if (ips.size > 1) append("\n（点击此处切换地址）")
+                    }
+                }
+                render()
+                if (ips.size > 1) {
+                    tvUrl.isClickable = true
+                    tvUrl.isFocusable = true
+                    tvUrl.setOnClickListener {
+                        index = (index + 1) % ips.size
+                        render()
+                    }
+                }
             }
         }
 
