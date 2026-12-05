@@ -502,22 +502,19 @@ class MainActivity : AppCompatActivity() {
         (value * resources.displayMetrics.density + 0.5f).toInt()
 
     /**
-     * 频道网格列数自适应：
+     * 频道网格列数：
      *  - 手机/折叠屏内屏固定 1 列（列表行）；
-     *  - TV 布局按「可用宽度 / 目标卡宽」算，限制在 3–6 列。
-     *    1920×1080 的 Android TV 窗口常见是 960dp 宽，
-     *    扣掉左右边距和左侧导航后约 780dp → 5 列，正好是设计图的 5×4。
-     *    换大屏/小屏盒子时自动落到 3–6 列，不再写死 5。
+     *  - TV 固定 4 列（用户要求 4×4）。
+     *
+     * 【为什么不再按宽度算、也不读 R.integer.grid_columns】
+     * 1) 之前是 availableDp / 156f，960dp 窗口算出来正好 5 列 —— 所以改
+     *    values-television/integers.xml 完全没用，那份资源根本没被读过。
+     * 2) values-television 目录只在系统 uiMode == TELEVISION 时才生效，
+     *    而本应用支持「手动切 TV 布局」，此时系统 uiMode 仍是默认值，
+     *    读 R.integer.grid_columns 拿到的还是手机那份（3），同样不可靠。
+     * 结论：列数必须由代码直接决定，不能依赖资源限定符。
      */
-    private fun gridColumns(): Int {
-        if (!isTvUi()) return 1
-        val dm = resources.displayMetrics
-        val availableDp = (dm.widthPixels -
-            resources.getDimensionPixelSize(R.dimen.page_padding) * 2 -
-            resources.getDimensionPixelSize(R.dimen.tv_nav_width)) / dm.density
-        val targetCardDp = 156f
-        return (availableDp / targetCardDp).toInt().coerceIn(3, 6)
-    }
+    private fun gridColumns(): Int = if (isTvUi()) 4 else 1
 
     /**
      * 手机底部导航固定 56dp，但全面屏的手势条还会额外占一段系统 insets。
