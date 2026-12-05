@@ -159,24 +159,6 @@ class PlayerManager(
         private const val EDGE_TARGET_OFFSET_MS = 8_000L
         /** 两次贴边退避的最小间隔，避免在边缘反复 seek */
         private const val EDGE_NUDGE_COOLDOWN_MS = 12_000L
-        /** 时间窗内反复卡死达到该次数，说明这条线路已经不可用，直接换线路 */
-        private const val FREEZE_SWITCH_THRESHOLD = 4
-        private const val FREEZE_SWITCH_WINDOW_MS = 300_000L
-        /** 刚换过线路后的观察期：新线路起播/建缓冲期间不因卡死再换，避免连续跳线 */
-        private const val FREEZE_SWITCH_GRACE_MS = 30_000L
-        /**
-         * 稳定播放这么久，归还一次换线额度（上限 = 该频道线路数）。
-         *
-         * 旧实现是「稳定 60 秒就把换线计数清零」，后果很严重：只要每条线路都能撑过一分钟，
-         * 计数就永远回零，「所有线路都试过」这个条件永远达不成 —— 于是一个烂频道可以
-         * 换一晚上线，观众看到的画面永远在断和重来。改成按额度归还之后：
-         * 频繁跳线的频道额度必然耗尽并停下，而「看三小时偶发卡两次」的正常频道不受影响。
-         */
-        private const val STABLE_REFUND_MS = 180_000L
-        /** 所有线路都卡死后，暂停自动换线的时长，避免两条线路无限来回切 */
-        private const val FREEZE_SWITCH_COOLDOWN_MS = 120_000L
-        /** 「已停止自动换线」提示的最小间隔：三条换线路径共用，防止反复弹窗 */
-        private const val SWITCH_EXHAUSTED_NOTIFY_INTERVAL_MS = 60_000L
         /**
          * 起播看门狗：每次切换线路后这么久还没出画面，就判定这条线路无响应，自动换下一条。
          * 首轮 12 秒快速换线，所有线路试过一轮后的重试轮放宽到 20 秒，给弱源留余量。
@@ -229,52 +211,15 @@ class PlayerManager(
     /** 上一次巡检时的播放进度与时间：进度长时间不变就是卡死 */
     private var lastProgressPositionMs = 0L
     private var lastProgressAtMs = 0L
-    /** 连续恢复次数（进度恢复前进后清零） */
-    private var freezeRecoveries = 0
-    /** 近期卡死时间点，用于判断「这条线路是不是已经废了」 */
-    private val freezeTimestamps = ArrayDeque<Long>()
 
     /** 上一次「贴边退避」的时间：直播走到边缘时往回挪几秒，需要冷却避免反复 seek */
     private var lastEdgeNudgeMs = 0L
 
-    /** 连续「卡死换线」次数：只有稳定播放够久才清零，防止两条线路无限来回切 */
-    private var freezeSwitchChain = 0
-    /** 本次稳定播放起点，用于判断线路是否已经撑住 */
-    private var stableSinceMs = 0L
-    /** 所有线路都卡死后的冷却截止时间 */
-    private var freezeSwitchCooldownUntilMs = 0L
-    /** 刚换过线路后的观察期截止时间：期间不再因卡死换源，避免连续跳线 */
-    private var freezeSwitchGraceUntilMs = 0L
-
     /**
-     * 卡顿换线链：连续因卡顿换过的线路数量。
-     * 与 freezeSwitchChain 分开统计——卡顿触发的换线比「画面彻底定格」更频繁，
-     * 需要独立的计数与冷却，否则会和卡死看门狗互相清空计数。
+     * 自动换源策略：换线额度、卡顿 / 卡死熔断、冷却与稳定归还都在这里维护，
+     * 本类只负责「什么时候调用、切换后做什么」，不再自己保存这些计数。
      */
-    private var stallSwitchChain = 0
-    /** 卡顿换线冷却截止时间（所有线路都卡过一遍后暂停一阵） */
-    private var stallSwitchCooldownUntilMs = 0L
-    /** 上次因卡顿换线的时间，用于防抖：换线后立刻又不稳时不要连续跳 */
-    private var lastStallSwitchMs = 0L
-
-    /**
-     * 这个频道剩余的自动换线额度 —— 观众视角的「忍耐预算」。
-     *
-     * 任意一条自动换线路径（卡顿 / 卡死 / 软解失败）都必须先扣一次，扣完就彻底停下，
-     * 保持当前线路继续原地救，只提示一次。这样「一晚上不停跳台」在机制上就不可能发生。
-     *
-     * 为什么要设额度而不是继续调阈值：换线本身不修复任何东西，它只是赌下一条更好；
-     * 赌注就是观众要付出「黑屏两秒 + 时间线回到更早」。既然是赌，就必须限定下注次数。
-     *
-     * 起播阶段（[hasEverPlayed] = false）的换线不扣额度：那时还没看到画面，
-     * 换线只是多等几秒，性质完全不同，由 [startupRounds] 单独限流。
-     */
-    private var switchBudget = 0
-    /** 上次提示「已停止自动换线」的时间：三条路径共用，避免同一件事弹三次 */
-    private var switchExhaustedNotifiedAtMs = 0L
-
-    /** 起播尝试轮次：所有线路按顺序试完一遍算一轮，用于限制「全线路重试」次数 */
-    private var startupRounds = 0
+    private val switchPolicy = SourceSwitchPolicy(switchCooldownMs)
     /**
      * 软解（兜底内核）阶段已经试过的线路。
      *
@@ -1010,7 +955,7 @@ class PlayerManager(
         applyAudioEnabled(!disableAudio)
         lastProgressPositionMs = 0L
         lastProgressAtMs = 0L
-        freezeRecoveries = 0
+        switchPolicy.resetFreezeRecoveries()
         val item = currentMediaItem ?: return
         try {
             player.setMediaItem(item, C.TIME_UNSET)
@@ -1026,41 +971,25 @@ class PlayerManager(
 
     /** 首轮起播 12 秒快速换线；重试轮 20 秒，避免弱源被误杀 */
     private fun startTimeoutMs(): Long =
-        if (startupRounds == 0) START_TIMEOUT_FIRST_MS else START_TIMEOUT_RETRY_MS
+        if (switchPolicy.isFirstStartupRound) START_TIMEOUT_FIRST_MS else START_TIMEOUT_RETRY_MS
 
     /** 当前线路是否已经成功出过画面（给 UI 判断看门狗是否需要兜底） */
     fun hasPlayed(): Boolean = hasEverPlayed
 
     /**
-     * 重置换线额度：换台、用户手动指定线路时调用（= 重新给观众一份忍耐预算）。
-     * 必须在 [currentChannel] 赋值之后调用，额度按该频道的线路数计算。
-     */
-    private fun resetSwitchBudget() {
-        switchBudget = (currentChannel?.sources?.size ?: 1).coerceAtLeast(1)
-        switchExhaustedNotifiedAtMs = 0L
-    }
-
-    /**
-     * 扣一次自动换线额度。
+     * 扣一次自动换线额度；额度耗尽时按策略提示一次「已停止自动换线」。
      *
      * @return true = 还有额度，可以换线；false = 额度已用完，调用方必须停下、保持当前线路。
-     *
-     * 三条自动换线路径共用这一个闸门，所以「停止自动换线」是一个统一状态，
-     * 不存在「卡顿那条停了、卡死那条还在偷偷换」的情况。
      */
-    private fun consumeSwitchBudget(): Boolean {
-        if (switchBudget > 0) {
-            switchBudget--
-            return true
+    private fun takeSwitchBudget(now: Long): Boolean =
+        when (switchPolicy.consumeBudget(now)) {
+            SourceSwitchPolicy.Budget.ALLOWED -> true
+            SourceSwitchPolicy.Budget.EXHAUSTED_NOTIFY -> {
+                onAllSourcesStuck?.invoke()
+                false
+            }
+            SourceSwitchPolicy.Budget.EXHAUSTED -> false
         }
-        // 额度耗尽：只提示一次（带间隔），反复弹「已停止换线」本身就是新的打扰
-        val now = System.currentTimeMillis()
-        if (now - switchExhaustedNotifiedAtMs >= SWITCH_EXHAUSTED_NOTIFY_INTERVAL_MS) {
-            switchExhaustedNotifiedAtMs = now
-            onAllSourcesStuck?.invoke()
-        }
-        return false
-    }
 
     /**
      * 挑下一条要换过去的线路（不含当前线路）。
@@ -1089,12 +1018,11 @@ class PlayerManager(
     /** 起播一个频道：从第一条线路、当前直播点开始；没有任何源时给出提示 */
     fun playChannel(channel: Channel) {
         currentChannel = channel
-        // 换台 = 重新给一份换线预算（按新频道的线路数），否则上一个频道跳废的额度会延续过来
-        resetSwitchBudget()
+        // 换台 = 重新给一份换线预算，并按新频道重置所有换线计数 / 冷却
+        switchPolicy.resetForNewChannel(channel.sources.size)
         triedIndices.clear()
         // 换频道 = 软解阶段的重试记录也作废，新频道每条线路都该有一次软解机会
         fallbackTriedIndices.clear()
-        startupRounds = 0
         consecutiveFailures = 0
         countedFailureSourceIndex = -1
         givenUp = false
@@ -1106,14 +1034,6 @@ class PlayerManager(
         lastSwitchTimeMs = 0L
         lastErrorSwitchMs = 0L
         lastErrorReportMs = 0L
-        // 换频道等于重新开始：清空卡死换线计数与冷却
-        freezeSwitchChain = 0
-        stableSinceMs = 0L
-        freezeSwitchCooldownUntilMs = 0L
-        // 卡顿换线的计数也要归零，否则上一个频道切过几次会影响新频道的判断
-        stallSwitchChain = 0
-        stallSwitchCooldownUntilMs = 0L
-        lastStallSwitchMs = 0L
         val ranked = rankedIndices(channel, excludeTried = false)
         if (ranked.isEmpty()) {
             onError?.invoke("该频道暂无线路", -1)
@@ -1142,8 +1062,7 @@ class PlayerManager(
             // 免费源常常「第一条彻底挂了、第二条偶尔能起」，只试一遍就放弃太早；
             // 但必须限制轮数，否则会在两条死线路之间无限循环。
             // 新一轮从「当前线路的下一条」开始，避免又先重试刚失败的那一条。
-            if (startupRounds >= MAX_STARTUP_ROUNDS) return false
-            startupRounds++
+            if (!switchPolicy.tryBeginStartupRound(MAX_STARTUP_ROUNDS)) return false
             triedIndices.clear()
             // 新一轮：每条线路重新获得一次失败计数，避免上一轮的结论挡住重试
             countedFailureSourceIndex = -1
@@ -1189,21 +1108,13 @@ class PlayerManager(
         if (index !in channel.sources.indices) return false
         if (index == currentSourceIndex) return false
 
-        // 用户亲自指定线路：顺带把换线额度也补满，别让他下一次被迫停在「已停止换线」状态
-        resetSwitchBudget()
+        // 用户亲自指定线路：补满额度并清空熔断 / 卡死统计，别让他被旧结论挡住
+        switchPolicy.resetForManualSwitch(System.currentTimeMillis(), channel.sources.size)
         hasEverPlayed = false
         givenUp = false
-        startupRounds = 0
         triedIndices.clear()
         // 用户亲自指定线路：软解阶段的失败记录一并清空，别再拿旧结论挡他
         fallbackTriedIndices.clear()
-        freezeRecoveries = 0
-        freezeTimestamps.clear()
-        freezeSwitchChain = 0
-        stableSinceMs = 0L
-        stallSwitchChain = 0
-        stallSwitchCooldownUntilMs = 0L
-        freezeSwitchGraceUntilMs = System.currentTimeMillis() + FREEZE_SWITCH_GRACE_MS
         switchTo(index, C.TIME_UNSET)
         return true
     }
@@ -1248,20 +1159,12 @@ class PlayerManager(
         val next = pickNextSourceIndex(channel) ?: return false
 
         // 手动换线 = 用户主动重置：清空锁台、失败熔断与卡死统计，并把换线额度补满
-        resetSwitchBudget()
+        switchPolicy.resetForManualSwitch(System.currentTimeMillis(), channel.sources.size)
         hasEverPlayed = false
         givenUp = false
-        startupRounds = 0
         triedIndices.clear()
         // 用户主动换线同样清空软解失败记录：他明确指出「这条不行」，就别再自动跳回
         fallbackTriedIndices.clear()
-        freezeRecoveries = 0
-        freezeTimestamps.clear()
-        freezeSwitchChain = 0
-        stableSinceMs = 0L
-        stallSwitchChain = 0
-        stallSwitchCooldownUntilMs = 0L
-        freezeSwitchGraceUntilMs = System.currentTimeMillis() + FREEZE_SWITCH_GRACE_MS
         switchTo(next, C.TIME_UNSET)
         return true
     }
@@ -1282,33 +1185,15 @@ class PlayerManager(
         if (channel.sources.size <= 1) return false
 
         val now = System.currentTimeMillis()
-        // 所有线路都因为卡顿被换过一遍：暂停一会儿，避免两条弱线路来回跳
-        if (now < stallSwitchCooldownUntilMs) return false
-        if (stallSwitchChain >= channel.sources.size) {
-            stallSwitchChain = 0
-            stallSwitchCooldownUntilMs = now + FREEZE_SWITCH_COOLDOWN_MS
-            // 这里不再提示：统一由 consumeSwitchBudget() 在额度真正耗尽时提示一次。
-            // 否则会出现「这条路径说停了、那条路径还在跳」，提示与实际行为对不上。
-            return false
-        }
-        // 防抖：刚换过线路就立刻又不稳时，先让新线路自己恢复，不要连续跳。
-        // 间隔取设置里的「切源冷却」switchCooldownMs：此前写死 12 秒，导致用户调小该值后无效。
-        // 熔断（所有线路都试过）与观众预算仍是独立的硬保护，不随这个间隔变化。
-        if (lastStallSwitchMs > 0L && now - lastStallSwitchMs < switchCooldownMs) {
-            return false
-        }
+        // 冷却 / 熔断 / 防抖全部交给策略：这里只负责失败时保持原线路
+        if (!switchPolicy.allowStallSwitch(now, channel.sources.size)) return false
 
         val next = pickNextSourceIndex(channel) ?: return false
         // 观众预算：额度用完就不再换线，留在原线路继续重连 —— 重连不黑屏，比换线温和得多
-        if (!consumeSwitchBudget()) return false
+        if (!takeSwitchBudget(now)) return false
 
-        lastStallSwitchMs = now
-        stallSwitchChain++
         // 新线路起播期间不参与卡死判定，避免「刚切过去还在建缓冲就被判卡死」
-        freezeSwitchGraceUntilMs = now + FREEZE_SWITCH_GRACE_MS
-        freezeRecoveries = 0
-        freezeTimestamps.clear()
-        stableSinceMs = 0L
+        switchPolicy.commitStallSwitch(now)
         givenUp = false
         switchTo(next, C.TIME_UNSET)
         onStallSwitched?.invoke(next, channel.sources.size)
@@ -1336,20 +1221,13 @@ class PlayerManager(
             it != currentSourceIndex && it !in fallbackTriedIndices
         } ?: return false
         // 软解失败换线同样要花观众的忍耐额度：三条自动换线路径共用一份预算
-        if (!consumeSwitchBudget()) return false
+        if (!takeSwitchBudget(System.currentTimeMillis())) return false
 
         // 「锁台」结论只对 Exo 成立：软解阶段失败说明这条线路在这个内核上不可用，
         // 新线路必须拿到完整的起播机会（含卡死换线、起播看门狗、无声检测）。
         hasEverPlayed = false
         givenUp = false
-        startupRounds = 0
-        freezeRecoveries = 0
-        freezeTimestamps.clear()
-        freezeSwitchChain = 0
-        stableSinceMs = 0L
-        stallSwitchChain = 0
-        stallSwitchCooldownUntilMs = 0L
-        freezeSwitchGraceUntilMs = System.currentTimeMillis() + FREEZE_SWITCH_GRACE_MS
+        switchPolicy.resetAfterFallbackSwitch(System.currentTimeMillis())
         // switchTo 内部会解除挂起、把 audioCompatApplied 复位，并重新排无声检测，
         // 新线路于是会再走一遍「识别音轨 → 仍需软解就再开 VLC」的完整流程。
         switchTo(next, C.TIME_UNSET)
@@ -1481,7 +1359,7 @@ class PlayerManager(
         // 换线路后重新开始计时，避免把上一条线路的静止时长算到新线路上
         lastProgressPositionMs = 0L
         lastProgressAtMs = 0L
-        freezeRecoveries = 0
+        switchPolicy.resetFreezeRecoveries()
         // 新线路重新开始，贴边退避的冷却也一起清零
         lastEdgeNudgeMs = 0L
 
@@ -1616,17 +1494,8 @@ class PlayerManager(
             lastProgressAtMs = now
             // 进度恢复前进：连续恢复计数清零（窗口内的历史卡死次数保留，用于判断要不要换线路）
             if (player.playbackState == Player.STATE_READY) {
-                freezeRecoveries = 0
-                if (stableSinceMs == 0L) stableSinceMs = now
-                // 稳定播放够久：这条线路算撑住了，归还一次换线额度并清空连续换线计数。
-                // 必须把 stableSinceMs 推到 now，否则每 3 秒巡检都会再归还一次，额度等于无限。
-                if (now - stableSinceMs >= STABLE_REFUND_MS) {
-                    stableSinceMs = now
-                    freezeSwitchChain = 0
-                    stallSwitchChain = 0
-                    val cap = currentChannel?.sources?.size ?: 1
-                    if (switchBudget < cap) switchBudget++
-                }
+                // 稳定播放够久：策略层会归还一次换线额度并清空连续换线计数
+                switchPolicy.onProgressAdvanced(now, currentChannel?.sources?.size ?: 1)
             }
         }
 
@@ -1638,29 +1507,25 @@ class PlayerManager(
         val progressStuck = !progressAdvanced && now - lastProgressAtMs >= FREEZE_TIMEOUT_MS
         if (!progressStuck) return
 
-        // 刚换过线路：新线路起播、建缓冲期间不干预，避免连续跳线
-        if (now < freezeSwitchGraceUntilMs) {
+        // 刚换过线路：新线路起播、建缓冲期间不干预，避免连续跳线；
+        // 恢复过一次仍然卡死，或短时间内反复卡死，则直接换线路 —— 判定都在策略层
+        val outcome = switchPolicy.evaluateFreeze(now)
+        if (outcome.decision == SourceSwitchPolicy.FreezeDecision.GRACE) {
             lastProgressAtMs = now
             return
         }
 
         // ===== 判定卡死 =====
         lastProgressAtMs = now
-        freezeRecoveries++
-        freezeTimestamps.addLast(now)
-        while (freezeTimestamps.isNotEmpty() &&
-            now - freezeTimestamps.first() > FREEZE_SWITCH_WINDOW_MS
+        if (outcome.decision == SourceSwitchPolicy.FreezeDecision.SWITCH &&
+            forceSwitchToNextSource()
         ) {
-            freezeTimestamps.removeFirst()
+            return
         }
 
-        // 恢复过一次仍然卡死，或短时间内反复卡死：这条线路已经不可用，直接换线路
-        val shouldSwitch = freezeRecoveries >= 2 || freezeTimestamps.size >= FREEZE_SWITCH_THRESHOLD
-        if (shouldSwitch && forceSwitchToNextSource()) return
-
-        onReconnecting?.invoke(freezeRecoveries)
+        onReconnecting?.invoke(switchPolicy.freezeRecoveryCount)
         try {
-            if (freezeRecoveries <= 1) {
+            if (outcome.recoverLevel <= 1) {
                 // 一级恢复：回到直播点并重新准备，尽量保留最后一帧
                 lastProgressAtMs = now
                 player.seekToDefaultPosition()
@@ -1721,27 +1586,14 @@ class PlayerManager(
         if (channel.sources.size <= 1) return false
 
         val now = System.currentTimeMillis()
-        // 所有线路刚被判定卡死，冷却期内不再来回切，避免频繁黑屏跳线
-        if (now < freezeSwitchCooldownUntilMs) return false
-        // 每条线路都试过一遍且都没撑住：停止自动换线，冷却一段时间后再允许
-        if (freezeSwitchChain >= channel.sources.size) {
-            freezeSwitchChain = 0
-            freezeRecoveries = 0
-            freezeTimestamps.clear()
-            freezeSwitchCooldownUntilMs = now + FREEZE_SWITCH_COOLDOWN_MS
-            // 提示统一交给 consumeSwitchBudget()，见卡顿换线处的说明
-            return false
-        }
+        // 冷却 / 熔断交给策略：所有线路都卡死时停止自动换线，冷却后再允许
+        if (!switchPolicy.allowFreezeSwitch(now, channel.sources.size)) return false
 
         val next = pickNextSourceIndex(channel) ?: return false
         // 与卡顿换线共用同一份预算：所有自动换线路径都是同一种「下注」
-        if (!consumeSwitchBudget()) return false
+        if (!takeSwitchBudget(now)) return false
         // 换线路前清空卡死统计，避免新线路立刻被判死
-        freezeRecoveries = 0
-        freezeTimestamps.clear()
-        freezeSwitchChain++
-        stableSinceMs = 0L
-        freezeSwitchGraceUntilMs = now + FREEZE_SWITCH_GRACE_MS
+        switchPolicy.commitFreezeSwitch(now)
         givenUp = false
         switchTo(next, C.TIME_UNSET)
         onFreezeSwitched?.invoke(next, channel.sources.size)
