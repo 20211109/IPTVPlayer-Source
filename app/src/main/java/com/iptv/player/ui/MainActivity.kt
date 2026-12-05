@@ -360,7 +360,11 @@ class MainActivity : AppCompatActivity() {
             onChannelLongClick = { showChannelActions(it) },
             favorites = favorites,
             onFavoriteClick = { toggleFavorite(it) },
-            programOf = { cachedProgram(it) }
+            programOf = { cachedProgram(it) },
+            // TV 收藏走长按菜单，卡片上不放星标：4 列时把 32dp（24dp 星标 + 8dp 间距）
+            // 全部让给频道名，文字区 67dp → 99dp，「上海东方卫视高清」也能完整显示。
+            // 手机仍保留星标直接点收藏。
+            showStar = !isTvUi()
         )
         recyclerView.layoutManager = GridLayoutManager(this, columns)
         recyclerView.adapter = adapter
