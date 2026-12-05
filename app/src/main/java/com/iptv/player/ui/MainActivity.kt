@@ -576,7 +576,10 @@ class MainActivity : AppCompatActivity() {
             recyclerView.paddingTop - recyclerView.paddingBottom
         if (h <= 0) return
         val margin = resources.getDimensionPixelSize(R.dimen.card_margin)
-        val cardH = (h / tvGridSide - margin * 2).coerceAtLeast(dp(56))
+        // 运行时兜底：行高按可视高度等分后再夹一次上下限。
+        // 下限 56dp 防止小窗/异常固件把卡片压成一条缝；上限 140dp 防止超大屏把
+        // 4 行撑成「巨型卡片」，一屏反而看不到更多频道。
+        val cardH = (h / tvGridSide - margin * 2).coerceIn(dp(56), dp(140))
         if (adapter.itemHeightPx != cardH) {
             adapter.itemHeightPx = cardH
             adapter.notifyDataSetChanged()
@@ -1452,8 +1455,8 @@ class MainActivity : AppCompatActivity() {
         // 手机、TV 频道卡片都要显示「当前播放内容」：后台按频道名批量取 EPG 写入缓存，
         // 加载完一格刷新一格（卡片只从缓存读，滑动时零网络开销）
         // TV 之前传 -1 会一次并发 137 个频道，112114 接口直接限流/超时、全部加载不出来；
-        // 现在两端都只预取首屏 40 个，其余频道等遥控器焦点落到它时由 loadHeroEpg 按需拉取。
-        preloadCardEpg(count = 40)
+        // 现在两端都只预取首屏附近（TV 24 个、手机 40 个），其余频道等焦点落到它时由 loadHeroEpg 按需拉取。
+        preloadCardEpg(count = if (isTvUi()) 24 else 40)
     }
 
     /**
@@ -1461,7 +1464,7 @@ class MainActivity : AppCompatActivity() {
      *
      * 设计要点：
      *  - 手机、TV 都要显示当前节目；手机一次只预取一屏附近，避免上百个频道同时打接口；
-     *  - 限制并发 4，避免上百个频道同时打接口把老盒子/接口拖垮；
+     *  - 限制并发 3，避免上百个频道同时打接口把老盒子/接口拖垮；
      *  - 命中缓存的频道 getNowNext 会立即返回，只有真正缺数据的才发请求；
      *  - 每完成一个就按频道引用回查位置刷新对应卡片，不整体重排、不抢焦点；
      *  - 切分组/搜索/退出时取消旧任务，旧结果不会错刷到新列表。
@@ -1474,7 +1477,8 @@ class MainActivity : AppCompatActivity() {
         val end = if (count < 0) all.size else (from + count).coerceAtMost(all.size)
         val snapshot = all.subList(from, end).toList()
         epgPreloadJob = lifecycleScope.launch {
-            val gate = kotlinx.coroutines.sync.Semaphore(4)
+            // 并发 3：既能把首屏节目名填满，又不会在弱网/老盒子上造成请求风暴
+            val gate = kotlinx.coroutines.sync.Semaphore(3)
             withContext(Dispatchers.IO) {
                 snapshot.map { ch ->
                     async(Dispatchers.IO) {
@@ -1606,7 +1610,7 @@ class MainActivity : AppCompatActivity() {
                 // 保存新接口后立即用新接口重取：清缓存 + 重新预加载列表 + 刷新焦点迷你条，
                 // 否则用户停留在列表页时不会自动刷新，看起来像「填了没反应」
                 epgManager.clearCache()
-                preloadCardEpg(count = 40)
+                preloadCardEpg(count = if (isTvUi()) 24 else 40)
                 focusedChannel?.let { updateHero(it) }
             },
             // 手机/平板上用相机直接扫二维码；电视没有相机，对话框会自动隐藏该按钮
@@ -3167,6 +3171,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun showSettingsDialog() {
         val view = layoutInflater.inflate(R.layout.dialog_settings, null)
+        setupCollapsibleSections(view)
         val vWindow = view.findViewById<TextView>(R.id.vStallWindow)
         val vCount = view.findViewById<TextView>(R.id.vStallCount)
         val vCooldown = view.findViewById<TextView>(R.id.vCooldown)
@@ -3379,6 +3384,33 @@ class MainActivity : AppCompatActivity() {
                 ?.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
         }
         dialog.show()
+    }
+
+    /**
+     * 设置弹窗分组折叠：点标题（遥控器确定键或触摸）展开/收起对应分组。
+     * 只切换分组内容的 visibility，不改任何控件的值 —— 保存逻辑仍在「保存」里统一读取。
+     */
+    private fun setupCollapsibleSections(view: View) {
+        val sections = listOf(
+            Triple(R.id.headerStall, R.id.bodyStall, R.id.arrowStall),
+            Triple(R.id.headerBuffer, R.id.bodyBuffer, R.id.arrowBuffer),
+            Triple(R.id.headerVideo, R.id.bodyVideo, R.id.arrowVideo),
+            Triple(R.id.headerRefresh, R.id.bodyRefresh, R.id.arrowRefresh)
+        )
+        for ((headerId, bodyId, arrowId) in sections) {
+            val header = view.findViewById<View>(headerId)
+            val body = view.findViewById<View>(bodyId)
+            val arrow = view.findViewById<TextView>(arrowId)
+            fun syncArrow() {
+                arrow.text = if (body.visibility == View.VISIBLE) "收起 ▴" else "展开 ▾"
+            }
+            syncArrow()
+            header.setOnClickListener {
+                body.visibility =
+                    if (body.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                syncArrow()
+            }
+        }
     }
 
     /** 把某个数值格绑成「点确定 → 弹数字键盘 → 确认写入」，不再用 EditText */
