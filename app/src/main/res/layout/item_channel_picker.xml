@@ -33,7 +33,7 @@
         android:layout_height="match_parent"
         android:background="@drawable/bg_channel_plate">
 
-        <TextView
+        <androidx.appcompat.widget.AppCompatTextView
             android:id="@+id/tvLogo"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
