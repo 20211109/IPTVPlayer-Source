@@ -514,6 +514,20 @@
                     android:text="换源"
                     android:textSize="12sp" />
 
+                <!-- 音轨 / 内嵌字幕选择：节目带多音轨或字幕时在这里切换 -->
+                <Button
+                    android:id="@+id/btnTracks"
+                    style="@style/PlayerGhostButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minWidth="0dp"
+                    android:minHeight="40dp"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:layout_marginStart="10dp"
+                    android:text="音轨"
+                    android:textSize="12sp" />
+
                 <Button
                     android:id="@+id/btnFullscreen"
                     style="@style/PlayerGhostButton"
@@ -573,6 +587,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
+                        android:maxWidth="380dp"
                         android:textSize="@dimen/stats_text"
                         android:textColor="@color/text_secondary"
                         android:visibility="gone" />

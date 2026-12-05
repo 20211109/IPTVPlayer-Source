@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    设置弹窗：按「卡顿与切源 / 缓冲 / 画面与解码 / 订阅源定时刷新」分成四组。
+    每组标题可点（遥控器确定键或触摸）展开/收起，避免一屏几十项找起来费劲。
+    控件 id 保持不变，MainActivity 的取值/保存逻辑无需改动。
+-->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -9,384 +14,509 @@
         android:layout_height="wrap_content"
         android:orientation="vertical">
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="卡顿与切源"
-            android:textSize="15sp"
-            android:textStyle="bold"
-            android:textColor="@color/primary" />
-
-        <!-- 卡顿统计窗口 -->
-        <LinearLayout style="@style/SettingRow">
-            <TextView style="@style/SettingLabel" android:text="卡顿统计窗口(秒)" />
-            <TextView android:id="@+id/vStallWindow" style="@style/SettingValue" />
-        </LinearLayout>
-
-        <!-- 卡顿次数阈值 -->
-        <LinearLayout style="@style/SettingRow">
-            <TextView style="@style/SettingLabel" android:text="窗口内卡顿几次后切源" />
-            <TextView android:id="@+id/vStallCount" style="@style/SettingValue" />
-        </LinearLayout>
-
-        <!-- 切源冷却 -->
-        <LinearLayout style="@style/SettingRow">
-            <TextView style="@style/SettingLabel" android:text="切源冷却(秒)" />
-            <TextView android:id="@+id/vCooldown" style="@style/SettingValue" />
-        </LinearLayout>
-
-        <TextView
+        <!-- ============ 分组一：卡顿与切源 ============ -->
+        <LinearLayout
+            android:id="@+id/headerStall"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:textSize="12sp"
-            android:textColor="@color/text_secondary"
-            android:text="窗口越短越严格：必须在更短时间内凑满设定次数才换线。想换得更快，就缩短窗口并把次数调少（次数设 1 = 单次卡顿即换，仍受切源冷却约束）。" />
+            android:background="@drawable/bg_setting_focus"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="8dp"
+            android:paddingTop="8dp"
+            android:paddingRight="8dp"
+            android:paddingBottom="8dp">
 
-        <!-- 连续失败重试上限 -->
-        <LinearLayout style="@style/SettingRow">
-            <TextView style="@style/SettingLabel" android:text="连续失败重试上限" />
-            <TextView android:id="@+id/vMaxRetry" style="@style/SettingValue" />
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="卡顿与切源"
+                android:textColor="@color/primary"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/arrowStall"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="收起 ▴"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
         </LinearLayout>
 
-        <TextView
+        <LinearLayout
+            android:id="@+id/bodyStall"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="缓冲(弱网卡顿主要调这里)"
-            android:textSize="15sp"
-            android:textStyle="bold"
-            android:textColor="@color/primary" />
+            android:orientation="vertical">
 
-        <!-- 最小缓冲 -->
-        <LinearLayout style="@style/SettingRow">
-            <TextView style="@style/SettingLabel" android:text="最小缓冲(秒)" />
-            <TextView android:id="@+id/vBufferMin" style="@style/SettingValue" />
+            <!-- 卡顿统计窗口 -->
+            <LinearLayout style="@style/SettingRow">
+                <TextView style="@style/SettingLabel" android:text="卡顿统计窗口(秒)" />
+                <TextView android:id="@+id/vStallWindow" style="@style/SettingValue" />
+            </LinearLayout>
+
+            <!-- 卡顿次数阈值 -->
+            <LinearLayout style="@style/SettingRow">
+                <TextView style="@style/SettingLabel" android:text="窗口内卡顿几次后切源" />
+                <TextView android:id="@+id/vStallCount" style="@style/SettingValue" />
+            </LinearLayout>
+
+            <!-- 切源冷却 -->
+            <LinearLayout style="@style/SettingRow">
+                <TextView style="@style/SettingLabel" android:text="切源冷却(秒)" />
+                <TextView android:id="@+id/vCooldown" style="@style/SettingValue" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="窗口越短越严格：必须在更短时间内凑满设定次数才换线。想换得更快，就缩短窗口并把次数调少（次数设 1 = 单次卡顿即换，仍受切源冷却约束）。"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <!-- 连续失败重试上限 -->
+            <LinearLayout style="@style/SettingRow">
+                <TextView style="@style/SettingLabel" android:text="连续失败重试上限" />
+                <TextView android:id="@+id/vMaxRetry" style="@style/SettingValue" />
+            </LinearLayout>
+
+            <CheckBox
+                android:id="@+id/cbAutoSwitch"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:buttonTint="@color/brand_cyan"
+                android:text="持续卡顿自动换线路（推荐开启）"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="起播连不上（20 秒无画面）会自动换线路；已出画面后，持续缓冲 8 秒或反复卡顿也会换到下一条线路。换线带冷却与熔断，不会两条线路来回跳。关掉后只做原线路重连，不换线。"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
         </LinearLayout>
 
-        <!-- 最大缓冲 -->
-        <LinearLayout style="@style/SettingRow">
-            <TextView style="@style/SettingLabel" android:text="最大缓冲(秒)" />
-            <TextView android:id="@+id/vBufferMax" style="@style/SettingValue" />
-        </LinearLayout>
-
-        <!-- 起播缓冲 -->
-        <LinearLayout style="@style/SettingRow">
-            <TextView style="@style/SettingLabel" android:text="起播缓冲(毫秒)" />
-            <TextView android:id="@+id/vPlayStart" style="@style/SettingValue" />
-        </LinearLayout>
-
-        <!-- 卡顿后恢复缓冲 -->
-        <LinearLayout style="@style/SettingRow">
-            <TextView style="@style/SettingLabel" android:text="卡顿后缓冲(毫秒)" />
-            <TextView android:id="@+id/vRebuffer" style="@style/SettingValue" />
-        </LinearLayout>
-
-        <!-- 直播延迟：往后退多少秒看直播，退得越多越抗卡 -->
-        <LinearLayout style="@style/SettingRow">
-            <TextView style="@style/SettingLabel" android:text="直播延迟(秒,0=自动)" />
-            <TextView android:id="@+id/vLiveDelay" style="@style/SettingValue" />
-        </LinearLayout>
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="直播延迟 = 画面比现场晚多少秒。0 是自动（约 3 个分片，通常 18 秒左右），遇到进度条追不上、看一会儿卡一下，先试 20~30；延迟大的源不要再往上加。"
-            android:textSize="11sp"
-            android:textColor="@color/ui_text_tertiary" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="选中数值后按「确定」会弹出数字键盘，输入完再按一次确定；一次改不完可以按「清空」重输。"
-            android:textSize="11sp"
-            android:textColor="@color/ui_text_tertiary" />
-
-        <CheckBox
-            android:id="@+id/cbShowStats"
+        <!-- ============ 分组二：缓冲 ============ -->
+        <LinearLayout
+            android:id="@+id/headerBuffer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:buttonTint="@color/brand_cyan"
-            android:text="显示调试信息(缓冲/丢帧)"
-            android:textColor="@color/text_primary"
-            android:textSize="13sp" />
+            android:background="@drawable/bg_setting_focus"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="8dp"
+            android:paddingTop="8dp"
+            android:paddingRight="8dp"
+            android:paddingBottom="8dp">
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="开启后播放页顶部常驻一行「缓冲：18 · 丢帧：3 · 4200 Kbps」，不随信息条自动收起。缓冲反复掉到 0~2 秒而丢帧不涨 = 加载跟不上（源或网络）；缓冲很足但丢帧持续暴涨 = 解码跟不上。"
-            android:textSize="11sp"
-            android:textColor="@color/ui_text_tertiary" />
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="缓冲(弱网卡顿主要调这里)"
+                android:textColor="@color/primary"
+                android:textSize="15sp"
+                android:textStyle="bold" />
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="画面与解码"
-            android:textSize="15sp"
-            android:textStyle="bold"
-            android:textColor="@color/primary" />
-
-        <!-- 画面比例 -->
-        <LinearLayout style="@style/SettingRow">
-            <TextView style="@style/SettingLabel" android:text="画面比例" />
-            <!-- 电视遥控器聚焦时必须看得见：Spinner 自身没有焦点态，套一层带描边的容器 -->
-            <FrameLayout
+            <TextView
+                android:id="@+id/arrowBuffer"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:padding="2dp"
-                android:addStatesFromChildren="true"
-                android:background="@drawable/bg_setting_focus">
-
-                <Spinner
-                    android:id="@+id/spZoomMode"
-                    android:layout_width="170dp"
-                    android:layout_height="wrap_content"
-                    android:entries="@array/zoom_mode_labels" />
-            </FrameLayout>
+                android:text="收起 ▴"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- 自定义缩放百分比 -->
-        <LinearLayout style="@style/SettingRow">
-            <TextView style="@style/SettingLabel" android:text="自定义缩放(50-200%)" />
-            <TextView android:id="@+id/vZoomScale" style="@style/SettingValue" />
-        </LinearLayout>
-
-        <!-- 自动去黑边 -->
-        <CheckBox
-            android:id="@+id/cbAutoCrop"
+        <LinearLayout
+            android:id="@+id/bodyBuffer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:buttonTint="@color/brand_cyan"
-            android:text="自动去黑边（比例不符时裁切铺满）"
-            android:textColor="@color/text_primary"
-            android:textSize="13sp" />
+            android:orientation="vertical">
 
-        <!-- 去黑边档位 -->
-        <LinearLayout style="@style/SettingRow">
-            <TextView style="@style/SettingLabel" android:text="去黑边档位" />
-            <FrameLayout
-                android:layout_width="wrap_content"
+            <!-- 最小缓冲 -->
+            <LinearLayout style="@style/SettingRow">
+                <TextView style="@style/SettingLabel" android:text="最小缓冲(秒)" />
+                <TextView android:id="@+id/vBufferMin" style="@style/SettingValue" />
+            </LinearLayout>
+
+            <!-- 最大缓冲 -->
+            <LinearLayout style="@style/SettingRow">
+                <TextView style="@style/SettingLabel" android:text="最大缓冲(秒)" />
+                <TextView android:id="@+id/vBufferMax" style="@style/SettingValue" />
+            </LinearLayout>
+
+            <!-- 起播缓冲 -->
+            <LinearLayout style="@style/SettingRow">
+                <TextView style="@style/SettingLabel" android:text="起播缓冲(毫秒)" />
+                <TextView android:id="@+id/vPlayStart" style="@style/SettingValue" />
+            </LinearLayout>
+
+            <!-- 卡顿后恢复缓冲 -->
+            <LinearLayout style="@style/SettingRow">
+                <TextView style="@style/SettingLabel" android:text="卡顿后缓冲(毫秒)" />
+                <TextView android:id="@+id/vRebuffer" style="@style/SettingValue" />
+            </LinearLayout>
+
+            <!-- 直播延迟：往后退多少秒看直播，退得越多越抗卡 -->
+            <LinearLayout style="@style/SettingRow">
+                <TextView style="@style/SettingLabel" android:text="直播延迟(秒,0=自动)" />
+                <TextView android:id="@+id/vLiveDelay" style="@style/SettingValue" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:padding="2dp"
-                android:addStatesFromChildren="true"
-                android:background="@drawable/bg_setting_focus">
+                android:layout_marginTop="6dp"
+                android:text="直播延迟 = 画面比现场晚多少秒。0 是自动（约 3 个分片，通常 18 秒左右），遇到进度条追不上、看一会儿卡一下，先试 20~30；延迟大的源不要再往上加。"
+                android:textColor="@color/ui_text_tertiary"
+                android:textSize="11sp" />
 
-                <Spinner
-                    android:id="@+id/spCropStrength"
-                    android:layout_width="170dp"
-                    android:layout_height="wrap_content"
-                    android:entries="@array/auto_crop_strength_labels" />
-            </FrameLayout>
-        </LinearLayout>
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="「自动」按设备屏幕形状算，主内核和软解内核用的是同一套规则：屏幕与画面比例差在 1.4 倍以内（手机横屏看 16:9 ≈1.22、电视看 4:3 ≈1.33），就裁掉一点点边缘铺满，黑边消失、画面几乎看不出被裁；差得太多（手机看 4:3 ≈1.63，要裁掉近四成高度），就保持原比例居中，宁可有黑边也不切画面。上下黑边的宽银幕片源不动。想自己定：一律裁切 / 保留原比例 / 一律拉伸。选裁切/拉伸/自定义缩放时，本项不生效。"
-            android:textSize="11sp"
-            android:textColor="@color/text_secondary" />
-
-        <!-- 解码器优先策略 -->
-        <LinearLayout style="@style/SettingRow">
-            <TextView style="@style/SettingLabel" android:text="解码器优先" />
-            <FrameLayout
-                android:layout_width="wrap_content"
+            <TextView
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:padding="2dp"
-                android:addStatesFromChildren="true"
-                android:background="@drawable/bg_setting_focus">
+                android:layout_marginTop="6dp"
+                android:text="选中数值后按「确定」会弹出数字键盘，输入完再按一次确定；一次改不完可以按「清空」重输。"
+                android:textColor="@color/ui_text_tertiary"
+                android:textSize="11sp" />
 
-                <Spinner
-                    android:id="@+id/spDecoder"
-                    android:layout_width="170dp"
-                    android:layout_height="wrap_content"
-                    android:entries="@array/decoder_labels" />
-            </FrameLayout>
-        </LinearLayout>
-
-        <!-- 渲染方式 -->
-        <LinearLayout style="@style/SettingRow">
-            <TextView style="@style/SettingLabel" android:text="渲染方式" />
-            <FrameLayout
-                android:layout_width="wrap_content"
+            <CheckBox
+                android:id="@+id/cbShowStats"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:padding="2dp"
-                android:addStatesFromChildren="true"
-                android:background="@drawable/bg_setting_focus">
+                android:layout_marginTop="12dp"
+                android:buttonTint="@color/brand_cyan"
+                android:text="显示调试信息(缓冲/丢帧/画质)"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
 
-                <Spinner
-                    android:id="@+id/spRender"
-                    android:layout_width="170dp"
-                    android:layout_height="wrap_content"
-                    android:entries="@array/render_labels" />
-            </FrameLayout>
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="开启后播放页顶部常驻一行「缓冲：18 · 丢帧：3 · 4200 Kbps · 1920×1080 H.264 · AAC」，不随信息条自动收起。缓冲反复掉到 0~2 秒而丢帧不涨 = 加载跟不上（源或网络）；缓冲很足但丢帧持续暴涨 = 解码跟不上。"
+                android:textColor="@color/ui_text_tertiary"
+                android:textSize="11sp" />
         </LinearLayout>
 
-        <!-- 音频开关（仅视频） -->
-        <CheckBox
-            android:id="@+id/cbAudio"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:buttonTint="@color/brand_cyan"
-            android:text="输出声音（关闭=仅视频）"
-            android:textColor="@color/text_primary"
-            android:textSize="13sp" />
-
-        <CheckBox
-            android:id="@+id/cbAudioCompat"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:buttonTint="@color/brand_cyan"
-            android:text="AC-3 / MP2 自动软解（推荐）"
-            android:textColor="@color/text_primary"
-            android:textSize="13sp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="直播源里常有 AC-3 / E-AC-3 / MP2 音轨：盒子即使带解码器也常常只支持直通，表现为有画面没声音且不报错。开启后识别到这类编码会自动切到软解内核（音频 FFmpeg 解码），几秒内出声；设备本身能正常解 AC-3 的可关闭。切换开关后重新进入频道生效。"
-            android:textSize="11sp"
-            android:textColor="@color/text_secondary" />
-
-        <CheckBox
-            android:id="@+id/cbAutoSwitch"
+        <!-- ============ 分组三：画面与解码 ============ -->
+        <LinearLayout
+            android:id="@+id/headerVideo"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:buttonTint="@color/brand_cyan"
-            android:text="持续卡顿自动换线路（推荐开启）"
-            android:textColor="@color/text_primary"
-            android:textSize="13sp" />
+            android:background="@drawable/bg_setting_focus"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="8dp"
+            android:paddingTop="8dp"
+            android:paddingRight="8dp"
+            android:paddingBottom="8dp">
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="起播连不上（20 秒无画面）会自动换线路；已出画面后，持续缓冲 8 秒或反复卡顿也会换到下一条线路。换线带冷却与熔断，不会两条线路来回跳。关掉后只做原线路重连，不换线。"
-            android:textSize="11sp"
-            android:textColor="@color/text_secondary" />
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="画面与解码"
+                android:textColor="@color/primary"
+                android:textSize="15sp"
+                android:textStyle="bold" />
 
-        <CheckBox
-            android:id="@+id/cbInsecureTls"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:buttonTint="@color/brand_cyan"
-            android:text="忽略证书校验（自签名直播源）"
-            android:textColor="@color/text_primary"
-            android:textSize="13sp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="很多自建电视/酒店直播系统用私有证书，系统默认会拒绝连接、表现为一直黑屏。勾选后可播放这类源；代价是不再校验服务器身份，仅在放直播时使用。"
-            android:textSize="11sp"
-            android:textColor="@color/text_secondary" />
-
-        <!-- 订阅源定时刷新：只刷已启用的源，失败保留缓存，次数仅本次运行累计 -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="订阅源定时刷新"
-            android:textSize="15sp"
-            android:textStyle="bold"
-            android:textColor="@color/primary" />
-
-        <LinearLayout style="@style/SettingRow">
-            <TextView style="@style/SettingLabel" android:text="刷新间隔" />
-            <FrameLayout
+            <TextView
+                android:id="@+id/arrowVideo"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:padding="2dp"
-                android:addStatesFromChildren="true"
-                android:background="@drawable/bg_setting_focus">
-
-                <Spinner
-                    android:id="@+id/spSourceRefresh"
-                    android:layout_width="170dp"
-                    android:layout_height="wrap_content"
-                    android:entries="@array/source_refresh_labels" />
-            </FrameLayout>
+                android:text="收起 ▴"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
         </LinearLayout>
 
-        <LinearLayout style="@style/SettingRow">
-            <TextView style="@style/SettingLabel" android:text="本次已刷新次数" />
-            <TextView
-                android:id="@+id/vRefreshCount"
-                style="@style/SettingValueReadonly"
-                android:text="0 次" />
-        </LinearLayout>
-
-        <LinearLayout style="@style/SettingRow">
-            <TextView style="@style/SettingLabel" android:text="上次刷新结果" />
-            <TextView
-                android:id="@+id/vRefreshResult"
-                style="@style/SettingValueReadonly"
-                android:maxWidth="200dp"
-                android:maxLines="1"
-                android:ellipsize="end"
-                android:text="尚未刷新" />
-        </LinearLayout>
-
-        <TextView
+        <LinearLayout
+            android:id="@+id/bodyVideo"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="按所选间隔自动下载「已启用」的订阅源；下载失败或解析不到频道时继续使用本地缓存，不影响观看。次数仅本次开启应用期间累计，关闭应用后清零。保存间隔后立即生效。"
-            android:textSize="11sp"
-            android:textColor="@color/text_secondary" />
+            android:orientation="vertical">
+
+            <!-- 画面比例 -->
+            <LinearLayout style="@style/SettingRow">
+                <TextView style="@style/SettingLabel" android:text="画面比例" />
+                <!-- 电视遥控器聚焦时必须看得见：Spinner 自身没有焦点态，套一层带描边的容器 -->
+                <FrameLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:addStatesFromChildren="true"
+                    android:background="@drawable/bg_setting_focus"
+                    android:padding="2dp">
+
+                    <Spinner
+                        android:id="@+id/spZoomMode"
+                        android:layout_width="170dp"
+                        android:layout_height="wrap_content"
+                        android:entries="@array/zoom_mode_labels" />
+                </FrameLayout>
+            </LinearLayout>
+
+            <!-- 自定义缩放百分比 -->
+            <LinearLayout style="@style/SettingRow">
+                <TextView style="@style/SettingLabel" android:text="自定义缩放(50-200%)" />
+                <TextView android:id="@+id/vZoomScale" style="@style/SettingValue" />
+            </LinearLayout>
+
+            <!-- 自动去黑边 -->
+            <CheckBox
+                android:id="@+id/cbAutoCrop"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:buttonTint="@color/brand_cyan"
+                android:text="自动去黑边（比例不符时裁切铺满）"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
+
+            <!-- 去黑边档位 -->
+            <LinearLayout style="@style/SettingRow">
+                <TextView style="@style/SettingLabel" android:text="去黑边档位" />
+                <FrameLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:addStatesFromChildren="true"
+                    android:background="@drawable/bg_setting_focus"
+                    android:padding="2dp">
+
+                    <Spinner
+                        android:id="@+id/spCropStrength"
+                        android:layout_width="170dp"
+                        android:layout_height="wrap_content"
+                        android:entries="@array/auto_crop_strength_labels" />
+                </FrameLayout>
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="「自动」按设备屏幕形状算，主内核和软解内核用的是同一套规则：屏幕与画面比例差在 1.4 倍以内（手机横屏看 16:9 ≈1.22、电视看 4:3 ≈1.33），就裁掉一点点边缘铺满，黑边消失、画面几乎看不出被裁；差得太多（手机看 4:3 ≈1.63，要裁掉近四成高度），就保持原比例居中，宁可有黑边也不切画面。上下黑边的宽银幕片源不动。想自己定：一律裁切 / 保留原比例 / 一律拉伸。选裁切/拉伸/自定义缩放时，本项不生效。"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
+
+            <!-- 解码器优先策略 -->
+            <LinearLayout style="@style/SettingRow">
+                <TextView style="@style/SettingLabel" android:text="解码器优先" />
+                <FrameLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:addStatesFromChildren="true"
+                    android:background="@drawable/bg_setting_focus"
+                    android:padding="2dp">
+
+                    <Spinner
+                        android:id="@+id/spDecoder"
+                        android:layout_width="170dp"
+                        android:layout_height="wrap_content"
+                        android:entries="@array/decoder_labels" />
+                </FrameLayout>
+            </LinearLayout>
+
+            <!-- 渲染方式 -->
+            <LinearLayout style="@style/SettingRow">
+                <TextView style="@style/SettingLabel" android:text="渲染方式" />
+                <FrameLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:addStatesFromChildren="true"
+                    android:background="@drawable/bg_setting_focus"
+                    android:padding="2dp">
+
+                    <Spinner
+                        android:id="@+id/spRender"
+                        android:layout_width="170dp"
+                        android:layout_height="wrap_content"
+                        android:entries="@array/render_labels" />
+                </FrameLayout>
+            </LinearLayout>
+
+            <!-- 音频开关（仅视频） -->
+            <CheckBox
+                android:id="@+id/cbAudio"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:buttonTint="@color/brand_cyan"
+                android:text="输出声音（关闭=仅视频）"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
+
+            <CheckBox
+                android:id="@+id/cbAudioCompat"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:buttonTint="@color/brand_cyan"
+                android:text="AC-3 / MP2 自动软解（推荐）"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="直播源里常有 AC-3 / E-AC-3 / MP2 音轨：盒子即使带解码器也常常只支持直通，表现为有画面没声音且不报错。开启后识别到这类编码会自动切到软解内核（音频 FFmpeg 解码），几秒内出声；设备本身能正常解 AC-3 的可关闭。切换开关后重新进入频道生效。"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
+
+            <CheckBox
+                android:id="@+id/cbInsecureTls"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:buttonTint="@color/brand_cyan"
+                android:text="忽略证书校验（自签名直播源）"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="很多自建电视/酒店直播系统用私有证书，系统默认会拒绝连接、表现为一直黑屏。勾选后可播放这类源；代价是不再校验服务器身份，仅在放直播时使用。"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
+
+            <!-- 分隔线：把「界面布局」和上面那两段参数说明彻底断开，避免再被当成注释 -->
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="16dp"
+                android:background="@color/divider" />
+
+            <LinearLayout
+                android:id="@+id/layoutModeRow"
+                style="@style/SettingRow"
+                android:layout_marginTop="12dp">
+
+                <TextView style="@style/SettingLabel" android:text="@string/layout_switch" />
+                <FrameLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:addStatesFromChildren="true"
+                    android:background="@drawable/bg_setting_focus"
+                    android:padding="2dp">
+
+                    <!-- wrap_content + minWidth：按条目里最长的「自动（跟随设备）」自适应，
+                         避免固定 170dp 在大字号下把文字截成「自动（跟随设…」 -->
+                    <Spinner
+                        android:id="@+id/spLayoutMode"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minWidth="150dp"
+                        android:entries="@array/layout_mode_labels" />
+                </FrameLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- ============ 分组四：订阅源定时刷新 ============ -->
+        <LinearLayout
+            android:id="@+id/headerRefresh"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_setting_focus"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingLeft="8dp"
+            android:paddingTop="8dp"
+            android:paddingRight="8dp"
+            android:paddingBottom="8dp">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="订阅源定时刷新"
+                android:textColor="@color/primary"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/arrowRefresh"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="展开 ▾"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- 默认收起：这组只在维护订阅源时才用，平时让设置页更短 -->
+        <LinearLayout
+            android:id="@+id/bodyRefresh"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <LinearLayout style="@style/SettingRow">
+                <TextView style="@style/SettingLabel" android:text="刷新间隔" />
+                <FrameLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:addStatesFromChildren="true"
+                    android:background="@drawable/bg_setting_focus"
+                    android:padding="2dp">
+
+                    <Spinner
+                        android:id="@+id/spSourceRefresh"
+                        android:layout_width="170dp"
+                        android:layout_height="wrap_content"
+                        android:entries="@array/source_refresh_labels" />
+                </FrameLayout>
+            </LinearLayout>
+
+            <LinearLayout style="@style/SettingRow">
+                <TextView style="@style/SettingLabel" android:text="本次已刷新次数" />
+                <TextView
+                    android:id="@+id/vRefreshCount"
+                    style="@style/SettingValueReadonly"
+                    android:text="0 次" />
+            </LinearLayout>
+
+            <LinearLayout style="@style/SettingRow">
+                <TextView style="@style/SettingLabel" android:text="上次刷新结果" />
+                <TextView
+                    android:id="@+id/vRefreshResult"
+                    style="@style/SettingValueReadonly"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:maxWidth="200dp"
+                    android:text="尚未刷新" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="按所选间隔自动下载「已启用」的订阅源；下载失败或解析不到频道时继续使用本地缓存，不影响观看。次数仅本次开启应用期间累计，关闭应用后清零。保存间隔后立即生效。"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
+        </LinearLayout>
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
             android:text="提示：弱网卡顿优先把「最大缓冲」调到 20–30 秒，越小越跟手、越大越抗抖。点「保存」后会立刻用新参数重新加载当前频道（画面会重连一次），不需要重启应用。"
-            android:textSize="12sp"
-            android:textColor="@color/text_secondary" />
-
-        <!--
-            界面布局放在弹窗最后一行。
-            上面的提示语是针对「最大缓冲 / 订阅源刷新」参数的说明，若把本行夹在它上面，
-            会被误读成「界面布局」的注释，所以固定排在所有说明文字之后。
-        -->
-        <!-- 分隔线：把「界面布局」和上面那两段参数说明彻底断开，避免再被当成注释 -->
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginTop="16dp"
-            android:background="@color/divider" />
-
-        <LinearLayout
-            android:id="@+id/layoutModeRow"
-            style="@style/SettingRow"
-            android:layout_marginTop="12dp">
-
-            <TextView style="@style/SettingLabel" android:text="@string/layout_switch" />
-            <FrameLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:padding="2dp"
-                android:addStatesFromChildren="true"
-                android:background="@drawable/bg_setting_focus">
-
-                <!-- wrap_content + minWidth：按条目里最长的「自动（跟随设备）」自适应，
-                     避免固定 170dp 在大字号下把文字截成「自动（跟随设…」 -->
-                <Spinner
-                    android:id="@+id/spLayoutMode"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:minWidth="150dp"
-                    android:entries="@array/layout_mode_labels" />
-            </FrameLayout>
-        </LinearLayout>
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp" />
     </LinearLayout>
 </ScrollView>

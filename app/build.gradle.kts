@@ -1,6 +1,20 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.ktlint)
+    alias(libs.plugins.detekt)
+}
+
+// ktlint：只做风格检查，不阻断构建。
+ktlint {
+    android.set(true)
+    ignoreFailures.set(true)
+}
+
+// detekt：静态缺陷扫描，同样只报告不阻断。
+detekt {
+    buildUponDefaultConfig = true
+    ignoreFailures = true
 }
 
 android {
@@ -75,6 +89,15 @@ android {
 
     buildFeatures {
         viewBinding = true
+    }
+
+    // Android Lint：只报告不阻断构建。
+    // CI 只跑 assembleDebug/assembleRelease，Lint 不参与打包；这里统一策略，
+    // 本地执行 ./gradlew lint 时也不会因为历史告警把构建卡死。
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+        warningsAsErrors = false
     }
 }
 
@@ -153,4 +176,10 @@ dependencies {
 
     // 核心逻辑单元测试（纯 JVM，不依赖 Android 框架）
     testImplementation(libs.junit)
+}
+
+// 打包前先跑一遍纯 JVM 单元测试：核心解析逻辑一旦回归，构建直接失败。
+// 测试很轻（毫秒级），只挂在 assemble 上，不会和 preBuild/编译任务形成循环依赖。
+tasks.matching { it.name == "assembleDebug" || it.name == "assembleRelease" }.configureEach {
+    dependsOn("testDebugUnitTest")
 }

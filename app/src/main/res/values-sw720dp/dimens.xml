@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        大屏电视 / 平板（最小宽度 ≥ 720dp）专用尺寸。
+        4K 电视与高密度平板的窗口通常比 1080p 电视更大，
+        values-television 那套尺寸会显得偏小，这里整体放大一档。
+        没有单独适配的设备仍自动回落到 values-television / values-sw600dp。
+    -->
+    <dimen name="page_padding">40dp</dimen>
+    <dimen name="page_padding_top">20dp</dimen>
+    <dimen name="hero_height">140dp</dimen>
+    <dimen name="hero_title">28sp</dimen>
+    <dimen name="hero_sub">15sp</dimen>
+    <dimen name="hero_badge_text">15sp</dimen>
+    <dimen name="hero_badge_pad_h">10dp</dimen>
+    <dimen name="hero_badge_gap">10dp</dimen>
+    <dimen name="section_title">20sp</dimen>
+    <dimen name="card_height">96dp</dimen>
+    <dimen name="card_logo_size">48dp</dimen>
+    <dimen name="card_padding">8dp</dimen>
+    <dimen name="card_padding_h">12dp</dimen>
+    <dimen name="card_name">22sp</dimen>
+    <dimen name="card_name_min">14sp</dimen>
+    <dimen name="card_name_gap">6dp</dimen>
+    <dimen name="card_badge">16sp</dimen>
+    <dimen name="card_meta">18sp</dimen>
+    <dimen name="chip_height">52dp</dimen>
+    <dimen name="chip_text">19sp</dimen>
+    <dimen name="card_radius">16dp</dimen>
+    <dimen name="stats_text">18sp</dimen>
+    <dimen name="epg_next_text">17sp</dimen>
+    <dimen name="hero_logo">80dp</dimen>
+    <dimen name="brand_name_text">28sp</dimen>
+    <dimen name="top_button_text">20sp</dimen>
+
+    <dimen name="header_gap">6dp</dimen>
+    <dimen name="hero_gap">12dp</dimen>
+    <dimen name="section_gap">16dp</dimen>
+    <dimen name="chips_gap">12dp</dimen>
+    <dimen name="card_margin">10dp</dimen>
+    <dimen name="hero_title_gap">8dp</dimen>
+    <dimen name="hero_sub_gap">4dp</dimen>
+    <dimen name="hero_epg_gap">8dp</dimen>
+    <dimen name="hero_next_gap">2dp</dimen>
+
+    <dimen name="top_button_height">48dp</dimen>
+    <dimen name="top_button_padding">24dp</dimen>
+    <dimen name="top_button_gap">12dp</dimen>
+
+    <dimen name="tab_width">112dp</dimen>
+    <dimen name="tab_height">48dp</dimen>
+    <dimen name="tab_gap">12dp</dimen>
+    <dimen name="tabs_margin_top">10dp</dimen>
+
+    <!-- TV 布局：大屏下进一步放大，保证 3 米外可读 -->
+    <dimen name="tv_header_title">28sp</dimen>
+    <dimen name="tv_header_sub">17sp</dimen>
+    <dimen name="tv_search_icon">48dp</dimen>
+    <dimen name="tv_nav_text">21sp</dimen>
+    <dimen name="tv_nav_channel_text">26sp</dimen>
+    <dimen name="tv_nav_channel_min">17sp</dimen>
+    <dimen name="tv_nav_channel_label">13sp</dimen>
+    <dimen name="tv_nav_pad_bottom">96dp</dimen>
+    <dimen name="tv_nav_width">160dp</dimen>
+    <dimen name="tv_nav_capsule_w">140dp</dimen>
+    <dimen name="tv_nav_capsule_h">62dp</dimen>
+    <dimen name="tv_status_height">76dp</dimen>
+    <dimen name="tv_status_pad">32dp</dimen>
+    <dimen name="tv_status_text">24sp</dimen>
+    <dimen name="tv_status_hint">18sp</dimen>
+
+    <dimen name="chip_radius">26dp</dimen>
+    <dimen name="input_radius">26dp</dimen>
+    <dimen name="dialog_radius">22dp</dimen>
+    <dimen name="logo_radius">12dp</dimen>
+    <dimen name="nav_icon_size">24dp</dimen>
+    <dimen name="setting_label_text">18sp</dimen>
+    <dimen name="setting_value_text">17sp</dimen>
+</resources>
