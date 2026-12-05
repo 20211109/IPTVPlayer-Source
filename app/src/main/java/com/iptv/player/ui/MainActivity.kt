@@ -229,6 +229,13 @@ class MainActivity : AppCompatActivity(), SettingsDialogController.Host, Playbac
      * 现在只保留三种结果：不动 / 裁切铺满 / 拉伸铺满，选哪个由 decideCrop() 按设备算。
      */
     private var cropMode = CropMode.NONE
+    /**
+     * 片源自带黑边时的视图放大百分比（0 = 未启用）。
+     *
+     * 与 [cropMode] 分开：轨道比例和屏幕一致时 ZOOM 没有任何裁剪效果，
+     * 只能把 PlayerView 整体放大、让外围黑边被父容器裁掉。
+     */
+    private var contentCropPct = 0
     /** 本轮采样次数（限制重试，避免暗场频道反复采样耗电） */
     private var autoCropTries = 0
     /** 上一次采样算出的比例差，用于「连续两次一致才动手」的确认 */
@@ -1797,6 +1804,11 @@ class MainActivity : AppCompatActivity(), SettingsDialogController.Host, Playbac
         // 于是竖屏第一帧就被套上横屏的结论 —— 这就是「转竖屏后画面变成一小条」的成因。
         val autoActive = cropMode != CropMode.NONE &&
             playSettings.zoomMode == "fit" && videoNarrowerThanHost()
+        // 片源自带黑边：轨道比例与屏幕一致，Media3 的 ZOOM 不会裁任何东西，
+        // 只能把视图整体放大，让外围黑边被父容器裁掉。
+        val contentScalePct = if (!autoActive &&
+            playSettings.zoomMode == "fit" && contentCropPct > 100
+        ) contentCropPct else 0
         // 去黑边的实现方式是「铺满」：画面放大到刚好盖住整屏，多出来的部分裁掉。
         //
         // 1.58 的实现是「把播放视图撑到比屏幕还大」，在 SurfaceView（盒子默认渲染方式）
@@ -1815,6 +1827,14 @@ class MainActivity : AppCompatActivity(), SettingsDialogController.Host, Playbac
         // 尺寸一变，libvlc 就认为窗口变了，要重建整条 vout 管线（2–5 秒），而黑边判断
         // 恰好发生在起播后几秒 —— 这就是「切到软解后播 5 秒左右突然卡住」的成因。
         playback.fallbackPlayer?.let { fb ->
+            if (contentScalePct > 0) {
+                // 内容黑边：与「自定义缩放」同一套实现，把视频层整体放大后居中
+                fb.setAutoFill(false)
+                fb.setStretchAspect(0f)
+                fb.setFitAspect(0f)
+                fb.applyLayout("scale", contentScalePct)
+                return@let
+            }
             val vlcCrop = autoActive && cropMode == CropMode.CROP
             val vlcStretch = autoActive && cropMode == CropMode.STRETCH
             fb.setAutoFill(vlcCrop)
@@ -1854,15 +1874,19 @@ class MainActivity : AppCompatActivity(), SettingsDialogController.Host, Playbac
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT
                 )
-            // 只有用户自己选的「自定义缩放」还靠撑大视图实现：Media3 没有按百分比的放大，
-            // 而这条路径是用户明确选的，出了问题也知道是自己调的那一档。
-            // 自动去黑边一律走 RESIZE_MODE_ZOOM，不再动视图尺寸。
-            if (mode == "scale") {
+            // 只有用户自己选的「自定义缩放」和「片源内容黑边」还靠撑大视图实现：
+            // Media3 没有按百分比的放大。比例不符的自动去黑边仍走 RESIZE_MODE_ZOOM。
+            val scalePct = when {
+                mode == "scale" -> playSettings.zoomScalePct.coerceIn(50, 200)
+                contentScalePct > 0 -> contentScalePct
+                else -> 0
+            }
+            if (scalePct > 0) {
                 val hostW = if (videoHost.width > 0) videoHost.width
                 else resources.displayMetrics.widthPixels
                 val hostH = if (videoHost.height > 0) videoHost.height
                 else resources.displayMetrics.heightPixels
-                val scale = playSettings.zoomScalePct.coerceIn(50, 200) / 100f
+                val scale = scalePct / 100f
                 lp.width = (hostW * scale).toInt().coerceAtLeast(1)
                 lp.height = (hostH * scale).toInt().coerceAtLeast(1)
             } else {
@@ -1945,10 +1969,10 @@ class MainActivity : AppCompatActivity(), SettingsDialogController.Host, Playbac
         autoCropTries = 0
         autoCropCandidatePct = 0
         autoCropStableHits = 0
-        if (cropMode != CropMode.NONE) {
-            cropMode = CropMode.NONE
-            applyVideoLayout()
-        }
+        val hadCrop = cropMode != CropMode.NONE || contentCropPct > 0
+        cropMode = CropMode.NONE
+        contentCropPct = 0
+        if (hadCrop) applyVideoLayout()
     }
 
     /**
@@ -1970,7 +1994,7 @@ class MainActivity : AppCompatActivity(), SettingsDialogController.Host, Playbac
         autoCropCandidatePct = 0
         autoCropStableHits = 0
         // 有结论就当作已完成（不再重测，避免二次变化）；没结论才允许出画后补测
-        autoCropDone = cropMode != CropMode.NONE
+        autoCropDone = cropMode != CropMode.NONE || contentCropPct > 0
         // 刻意不动 cropMode，也不调 applyVideoLayout：画面此刻仍是旧结论，不闪
     }
 
@@ -2001,12 +2025,18 @@ class MainActivity : AppCompatActivity(), SettingsDialogController.Host, Playbac
             retryAutoCrop()
             return
         }
-        // 只要拿得到轨道比例，判断就是确定性的，不需要采样 —— 而且采样是在「已经处理好
+        // 比例本身不符（4:3 等）时，轨道尺寸已经能给出确定结论，而且采样是在「已经处理好
         // 的画幅」上做的（Exo 会把画面缩在 SurfaceView 里、VLC 已经裁过），画面上本来就没
-        // 黑边，采出来必然判「无黑边」，反而会把正确的裁切撤掉。软解频道尤其容易中这个招。
+        // 黑边，采出来必然判「无黑边」，反而会把正确的裁切撤掉 —— 这种直接收工。
+        // 但比例严丝合缝时，片源仍可能把画面 pad 在黑框里，这类「内容黑边」只能靠采样发现，
+        // 所以这里不能一律 return。
         if (lastVideoW > 0 && lastVideoH > 0) {
-            autoCropDone = true
-            return
+            val hostAspect = videoHost.width.toFloat() / videoHost.height
+            val videoAspect = lastVideoW.toFloat() / lastVideoH
+            if (decideCrop(hostAspect / videoAspect) != CropMode.NONE) {
+                autoCropDone = true
+                return
+            }
         }
         val surface: View? = playback.fallbackPlayer?.videoSurface() ?: playback.playerViewRef?.videoSurfaceView
         if (surface == null) {
@@ -2045,10 +2075,10 @@ class MainActivity : AppCompatActivity(), SettingsDialogController.Host, Playbac
         if (needed <= 102) {
             // 这条源本来就没黑边（换源后很常见）：把上一轮可能存在的处理撤掉
             autoCropDone = true
-            if (cropMode != CropMode.NONE) {
-                cropMode = CropMode.NONE
-                applyVideoLayout()
-            }
+            val hadCrop = cropMode != CropMode.NONE || contentCropPct > 0
+            cropMode = CropMode.NONE
+            contentCropPct = 0
+            if (hadCrop) applyVideoLayout()
             return
         }
         // 连续两次算出同一个值才应用：切源瞬间和暗场可能摸到一帧假黑边
@@ -2063,6 +2093,21 @@ class MainActivity : AppCompatActivity(), SettingsDialogController.Host, Playbac
             return
         }
         autoCropDone = true
+        if (lastVideoW > 0 && lastVideoH > 0) {
+            // 走到采样说明「比例决策」已经是 NONE：剩下的只可能是片源自带黑边。
+            // 左右有黑边 = 画面被 pad 在黑框里，只能把视图整体放大，让外围黑边被父容器裁掉；
+            // 只有上下黑边属于宽银幕的正常画幅，保持不动。
+            if (BlackBarDetector.hasHorizontalBars(insets)) {
+                val pct = needed.coerceIn(103, 135)
+                if (contentCropPct == pct) return
+                contentCropPct = pct
+                cropMode = CropMode.NONE
+                applyVideoLayout()
+                toast("检测到片源黑边，已裁切铺满")
+            }
+            return
+        }
+        // 轨道尺寸未知时才用采样比例做决策（老路径）
         val want = decideCrop(needed / 100f)
         if (want == cropMode) return
         cropMode = want

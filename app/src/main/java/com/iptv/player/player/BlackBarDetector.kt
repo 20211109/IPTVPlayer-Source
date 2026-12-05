@@ -157,6 +157,16 @@ object BlackBarDetector {
     }
 
     /**
+     * 是否存在「左右黑边」。
+     *
+     * 轨道比例与屏幕一致、ZOOM 裁不动时，这类黑边只可能是片源自己 pad 进去的
+     * （典型：4:3 画面塞进 16:9 帧，或整幅画面四周都留了黑框）。
+     * 上下只有黑边的宽银幕电影不在此列——那是正常画幅，放大反而会裁掉内容。
+     */
+    fun hasHorizontalBars(insets: Insets): Boolean =
+        insets.horizontal >= MIN_BAR_RATIO
+
+    /**
      * 算出「放大到刚好盖住黑边」需要的百分比。
      * 100 = 不需要处理；横向黑边和纵向黑边同时存在时取较大者。
      */
