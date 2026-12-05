@@ -10,7 +10,6 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -34,6 +33,56 @@ import okhttp3.OkHttpClient
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegAudioRenderer
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegVideoRenderer
 import java.util.concurrent.TimeUnit
+
+/** 当前选中轨道的静态信息，供播放页信息层展示 */
+data class PlaybackTrackInfo(
+    val width: Int,
+    val height: Int,
+    val videoMime: String?,
+    val audioMime: String?,
+    val bitrate: Long
+) {
+    /** 信息层单行文案，例如「1920×1080 · H.264 · AAC · 4200 Kbps」 */
+    fun summary(): String {
+        val parts = mutableListOf<String>()
+        if (width > 0 && height > 0) parts.add("${width}×${height}")
+        codecShortName(videoMime)?.let { parts.add(it) }
+        codecShortName(audioMime)?.let { parts.add(it) }
+        if (bitrate > 0) parts.add("${bitrate / 1000} Kbps")
+        return parts.joinToString(" · ")
+    }
+}
+
+/** 把 mime 转成用户能看懂的编码短名；未知编码回退成 mime 的后半段 */
+internal fun codecShortName(mime: String?): String? {
+    if (mime.isNullOrBlank()) return null
+    return when {
+        mime.contains("avc", true) || mime.contains("h264", true) -> "H.264"
+        mime.contains("hevc", true) || mime.contains("h265", true) -> "H.265"
+        mime.contains("av01", true) -> "AV1"
+        mime.contains("vp9", true) -> "VP9"
+        mime.contains("vp8", true) -> "VP8"
+        mime.contains("mpeg2", true) -> "MPEG-2"
+        mime.contains("eac3", true) || mime.contains("e-ac-3", true) -> "E-AC-3"
+        mime.contains("ac-3", true) || mime.contains("ac3", true) -> "AC-3"
+        mime.contains("mp4a", true) || mime.contains("aac", true) -> "AAC"
+        mime.contains("mpeg-l2", true) || mime.contains("mp2", true) -> "MP2"
+        mime.contains("opus", true) -> "Opus"
+        mime.contains("flac", true) -> "FLAC"
+        mime.contains("webvtt", true) -> "WebVTT"
+        mime.contains("subrip", true) || mime.contains("srt", true) -> "SRT"
+        else -> mime.substringAfterLast('/').uppercase(java.util.Locale.ROOT)
+    }
+}
+
+/** 可选的音轨 / 字幕轨（播放页轨道选择弹窗的列表项） */
+data class TrackChoice(
+    val label: String,
+    val language: String?,
+    val groupIndex: Int,
+    val trackIndex: Int,
+    val selected: Boolean
+)
 
 /**
  * 播放管理器（v1.9 起采用「锁台优先」策略）：
@@ -155,8 +204,12 @@ class PlayerManager(
 
     val player: ExoPlayer
     private lateinit var bandwidthMeter: DefaultBandwidthMeter
+    /** 轨道选择器：手动选音轨/字幕时需要改写选择覆盖 */
+    private lateinit var trackSelector: DefaultTrackSelector
     private var currentChannel: Channel? = null
     private var currentSourceIndex = -1
+    /** 线路健康度：按历史起播成功/失败排序候选线路，坏线路自动靠后 */
+    private val health = SourceHealthStore(context)
     private val triedIndices = mutableSetOf<Int>()
 
     /** 当前线路是否已经成功出过画面。true = 锁台，禁止一切自动换线路 */
@@ -345,6 +398,8 @@ class PlayerManager(
      * 采样 SurfaceView 只能拿到纯视频内容，看不到黑边）。
      */
     var onVideoSize: ((Int, Int) -> Unit)? = null
+    /** 当前选中轨道的分辨率/码率/编码信息：供播放页信息层展示 */
+    var onTrackInfo: ((PlaybackTrackInfo) -> Unit)? = null
     /** 参数：第几次恢复。不设上限，只要用户还在看这条频道就持续恢复 */
     var onReconnecting: ((Int) -> Unit)? = null
     /** 第几个参数：错误文案 / Media3 错误码（给用户截图定位用） */
@@ -480,17 +535,18 @@ class PlayerManager(
         // HLS 自适应码率切到不同分辨率时，硬解需要重建解码器，画面会明显顿一下，
         // 在电视盒子上表现为周期性的卡顿。这里禁止「非无缝」切换，
         // 只在解码器可平滑切换的轨道间自适应，宁可少切也不顿。
-        val trackSelector = DefaultTrackSelector(context).apply {
+        val selector = DefaultTrackSelector(context).apply {
             setParameters(
                 buildUponParameters()
                     .setAllowVideoMixedMimeTypeAdaptiveness(false)
                     .setAllowVideoNonSeamlessAdaptiveness(false)
             )
         }
+        trackSelector = selector
 
         player = ExoPlayer.Builder(context)
             .setRenderersFactory(renderersFactory)
-            .setTrackSelector(trackSelector)
+            .setTrackSelector(selector)
             .setMediaSourceFactory(mediaSourceFactory)
             .setBandwidthMeter(bandwidthMeter)
             // 卡一次，就把「该站多远」往后挪 3 秒（默认只挪 0.5 秒）。
@@ -573,6 +629,8 @@ class PlayerManager(
                 }
                 // 真正出画面：确认这条线路可用，进入锁台状态
                 if (state == Player.STATE_READY && player.playWhenReady) {
+                    // 首次出画面：这条线路可用，记一次成功（播放中的重连不重复计入）
+                    if (!hasEverPlayed) health.noteSuccess(currentSourceUrl())
                     hasEverPlayed = true
                     consecutiveFailures = 0
                     countedFailureSourceIndex = -1
@@ -605,6 +663,7 @@ class PlayerManager(
              * 所以设备自带 MP2/AC-3 硬解的盒子（小米盒子 4 等）不会被误切到 VLC。
              */
             override fun onTracksChanged(tracks: Tracks) {
+                if (!suspended) notifyTrackInfo(tracks)
                 if (suspended) return
                 // HEVC（H.265）视频轨被 Exo 判定不支持时，直接交给 VLC：
                 // VLC 自带 FFmpeg 可解 HEVC，硬解不可用会自动退回软解；音频保持正常。
@@ -743,10 +802,8 @@ class PlayerManager(
      * 再辅以文案特征兜底（不同 Media3 版本包装层级可能不同）。
      * 只有确属 404 才静默；403/5xx 等真实线路故障仍照常上报，不被误伤。
      */
-    private fun isHttp404(error: PlaybackException): Boolean {
-        if (httpStatus(error) == 404) return true
-        return causeChainMentionsStatus(error, 404)
-    }
+    private fun isHttp404(error: PlaybackException): Boolean =
+        PlaybackErrorUtils.isHttp404(error)
 
     /**
      * 沿 cause 链取 HTTP 状态码。
@@ -758,15 +815,8 @@ class PlayerManager(
      * 播放中分片 404 会弹红字重连而不是静默恢复，起播时死线路也要等满
      * max(8 秒, 切源冷却) 才切走。现在直接读字段。
      */
-    private fun httpStatus(error: PlaybackException): Int? {
-        var node: Throwable? = error
-        var depth = 0
-        while (node != null && depth++ < 12) {
-            if (node is HttpDataSource.InvalidResponseCodeException) return node.responseCode
-            node = node.cause
-        }
-        return null
-    }
+    private fun httpStatus(error: PlaybackException): Int? =
+        PlaybackErrorUtils.httpStatus(error)
 
     /**
      * 文案兜底：只在「Response code: NNN」「HTTP NNN」这类明确形态上命中。
@@ -776,21 +826,8 @@ class PlayerManager(
      * Exo 的 PlaybackException 顶层文案固定是「Source error」，真正的原因只在 cause 链里，
      * 所以这里逐层扫 cause 的 message。
      */
-    private fun causeChainMentionsStatus(error: PlaybackException, code: Int): Boolean {
-        var node: Throwable? = error
-        var depth = 0
-        while (node != null && depth++ < 12) {
-            val text = node.message
-            if (text != null &&
-                (text.contains("Response code: $code", ignoreCase = true) ||
-                    text.contains("HTTP $code", ignoreCase = true))
-            ) {
-                return true
-            }
-            node = node.cause
-        }
-        return false
-    }
+    private fun causeChainMentionsStatus(error: PlaybackException, code: Int): Boolean =
+        PlaybackErrorUtils.causeChainMentionsStatus(error, code)
 
     /**
      * 该错误是否说明「这条线路本身不可用」，从而值得立刻换源。
@@ -799,24 +836,11 @@ class PlayerManager(
      * 以及 Media3 的「文件不存在」。超时、连接被重置、分片解析失败都可能是瞬时抖动，
      * 不在此列 —— 那些要先给线路完整起播窗口，否则会把本可播的源误杀。
      */
-    private fun isFatalSourceError(error: PlaybackException): Boolean {
-        val code = error.errorCode
-        if (code == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND) return true
-        if (code != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) return false
-        val status = httpStatus(error)
-        if (status != null) return status == 403 || status == 404 || status == 410
-        // 拿不到字段时（个别包装层没有透传异常对象）再退回文案判断
-        return causeChainMentionsStatus(error, 403) ||
-            causeChainMentionsStatus(error, 404) ||
-            causeChainMentionsStatus(error, 410)
-    }
+    private fun isFatalSourceError(error: PlaybackException): Boolean =
+        PlaybackErrorUtils.isFatalSourceError(error)
 
     /** HEVC 与 H.265 是同一编码；Media3 的标准 mime 是 video/hevc，个别源写成 video/h265 */
-    private fun isHevcMime(mime: String?): Boolean {
-        if (mime.isNullOrBlank()) return false
-        return mime.equals("video/hevc", ignoreCase = true) ||
-            mime.equals("video/h265", ignoreCase = true)
-    }
+    private fun isHevcMime(mime: String?): Boolean = PlaybackErrorUtils.isHevcMime(mime)
 
     /**
      * 视频轨是否被 Exo 明确判定为不支持（支持时不触发兜底，避免影响正常 HEVC 频道）。
@@ -826,23 +850,8 @@ class PlayerManager(
      * 一个视频组都没选中时（轨道刚回调、选择结果还没落地）退回全量扫描，
      * 避免把 v1.224 引入的 HEVC 兜底整条弄丢。
      */
-    private fun hasUnsupportedHevcTrack(tracks: Tracks): Boolean {
-        val videoGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
-        val selected = videoGroups.filter { it.isSelected }
-        val target = if (selected.isNotEmpty()) selected else videoGroups
-        for (group in target) {
-            if (group.isSupported) continue
-            for (i in 0 until group.length) {
-                val mime = try {
-                    group.getTrackFormat(i).sampleMimeType
-                } catch (t: Throwable) {
-                    null
-                }
-                if (isHevcMime(mime)) return true
-            }
-        }
-        return false
-    }
+    private fun hasUnsupportedHevcTrack(tracks: Tracks): Boolean =
+        PlaybackErrorUtils.hasUnsupportedHevcTrack(tracks)
 
     /** 读取当前视频轨 mime，用于解码失败时确认是否 HEVC（同样优先认选中组） */
     private fun currentVideoMime(): String? {
@@ -864,9 +873,7 @@ class PlayerManager(
 
     /** 解码器类错误码：初始化失败 / 超出能力 / 格式不支持 */
     private fun isVideoDecodeErrorCode(code: Int): Boolean =
-        code == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
-            code == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ||
-            code == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+        PlaybackErrorUtils.isVideoDecodeErrorCode(code)
 
     /**
      * 把当前线路交给 VLC 解码 HEVC。
@@ -885,31 +892,8 @@ class PlayerManager(
      * Media3 里音频/视频解码失败共用 4001(初始化失败)/4003(超出能力)/4004(格式不支持)，
      * 靠错误文案里的音频关键字区分；不能只凭错误码就把视频也关掉。
      */
-    private fun isAudioDecodeError(error: PlaybackException): Boolean {
-        val code = error.errorCode
-        // 音频输出通道自身的初始化/写入失败：一定与音频相关，无需再看文案
-        if (code == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
-            code == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
-        ) {
-            return true
-        }
-        if (code != PlaybackException.ERROR_CODE_DECODER_INIT_FAILED &&
-            code != PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES &&
-            code != PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
-        ) {
-            return false
-        }
-        var text = (error.message ?: "").lowercase()
-        var cause: Throwable? = error.cause
-        var depth = 0
-        while (cause != null && depth++ < 8) {
-            text += " " + (cause.message ?: "").lowercase()
-            cause = cause.cause
-        }
-        return text.contains("audio") || text.contains("mp2") ||
-            text.contains("mpeg audio") || text.contains("ac3") ||
-            text.contains("eac3") || text.contains("dts")
-    }
+    private fun isAudioDecodeError(error: PlaybackException): Boolean =
+        PlaybackErrorUtils.isAudioDecodeError(error)
 
     /**
      * 开关音频轨。
@@ -966,6 +950,29 @@ class PlayerManager(
     fun setAudioOutputEnabled(enabled: Boolean) {
         videoOnlyRequested = !enabled
         applyAudioEnabled(enabled)
+    }
+
+    // ---------------- 轨道信息与音轨 / 字幕选择 ----------------
+
+    /** 汇总当前选中轨道的分辨率、码率与音视频编码，回调给界面信息层 */
+    private fun notifyTrackInfo(tracks: Tracks) {
+        if (onTrackInfo == null) return
+        val info = TrackSelectionSupport.collect(tracks) ?: return
+        mainHandler.post { onTrackInfo?.invoke(info) }
+    }
+
+    /** 列出某类轨道（C.TRACK_TYPE_AUDIO / C.TRACK_TYPE_TEXT）的全部候选 */
+    fun trackChoices(type: Int): List<TrackChoice> =
+        TrackSelectionSupport.choices(player, type)
+
+    /** 选中指定音轨/字幕轨；choice 传 null 表示关闭该类轨道（如关闭字幕） */
+    fun selectTrack(type: Int, choice: TrackChoice?) {
+        TrackSelectionSupport.select(player, type, choice)
+    }
+
+    /** 换台时清掉音轨/字幕的手动覆盖，避免上一频道的选择影响新频道 */
+    fun clearTrackOverrides() {
+        TrackSelectionSupport.clear(player)
     }
 
     /**
@@ -1074,9 +1081,10 @@ class PlayerManager(
      * 线路顺序 = 播放列表里的原始顺序（不再做测速排序）。
      * 起播走第一条，只有起播一直失败时才按顺序切到下一未尝试线路。
      */
-    private fun rankedIndices(channel: Channel, excludeTried: Boolean): List<Int> =
-        channel.sources.indices
-            .filter { !excludeTried || it !in triedIndices }
+    private fun rankedIndices(channel: Channel, excludeTried: Boolean): List<Int> {
+        val candidates = channel.sources.indices.filter { !excludeTried || it !in triedIndices }
+        return health.sort(channel.sources, candidates)
+    }
 
     /** 起播一个频道：从第一条线路、当前直播点开始；没有任何源时给出提示 */
     fun playChannel(channel: Channel) {
@@ -1092,6 +1100,8 @@ class PlayerManager(
         givenUp = false
         // 新频道重新给音频一次机会：上一条频道因 MP2/AC3 不支持而降级的「无声播放」不延续
         audioCompatApplied = false
+        // 换台后上一频道的音轨/字幕选择不再适用，清掉覆盖，交给默认轨道选择
+        clearTrackOverrides()
         // 每次起播都重置冷却基准，避免上一条频道的冷却时间影响新频道
         lastSwitchTimeMs = 0L
         lastErrorSwitchMs = 0L
@@ -1137,16 +1147,25 @@ class PlayerManager(
             triedIndices.clear()
             // 新一轮：每条线路重新获得一次失败计数，避免上一轮的结论挡住重试
             countedFailureSourceIndex = -1
-            ranked = channel.sources.indices
-                .filter { it != currentSourceIndex }
-                .ifEmpty { channel.sources.indices.toList() }
+            ranked = health.sort(
+                channel.sources,
+                channel.sources.indices
+                    .filter { it != currentSourceIndex }
+                    .ifEmpty { channel.sources.indices.toList() }
+            )
         }
+        // 确认要换线了才计失败：冷却期内的重复请求不算线路问题
+        health.noteFailure(currentSourceUrl())
         switchTo(ranked.first(), C.TIME_UNSET)
         return true
     }
 
     /** 当前正在播放的线路序号（0 起）；尚未起播时为 -1。供「手动换源」弹窗标出当前项。 */
     val playingSourceIndex: Int get() = currentSourceIndex
+
+    /** 当前线路的 URL，用于线路健康度统计 */
+    private fun currentSourceUrl(): String? =
+        currentChannel?.sources?.getOrNull(currentSourceIndex)?.url
 
     /**
      * 当前正在播放的线路地址；尚未起播时为 null。

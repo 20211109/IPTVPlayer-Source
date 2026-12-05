@@ -36,6 +36,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -57,6 +58,7 @@ import com.iptv.player.player.BlackBarDetector
 import com.iptv.player.player.VlcCore
 import com.iptv.player.player.VlcFallbackPlayer
 import com.iptv.player.player.PlayerManager
+import com.iptv.player.player.PlaybackTrackInfo
 import com.iptv.player.player.StallDetector
 import com.iptv.player.update.UpdateInfo
 import com.iptv.player.update.UpdateManager
@@ -99,8 +101,12 @@ class MainActivity : AppCompatActivity() {
     /** 当前线路标签，例如「线路 1/2」，状态栏各处复用 */
     private var currentLineLabel = "直播"
     private val uiHandler = Handler(Looper.getMainLooper())
+    /**
+     * 统一延时调度：信息条/状态栏自动收起、长按判定、EPG 浮层与焦点卡节目单
+     * 都通过带 token 的调度器排期，同名任务自动覆盖，销毁时统一清理。
+     */
+    private val uiScheduler = UiScheduler()
     /** 焦点卡 EPG：防抖 + 序号校验，避免快速滑动时旧频道结果覆盖新频道 */
-    private var heroEpgRunnable: Runnable? = null
     private var heroEpgSeq = 0
     /**
      * TV 频道卡片「当前节目」后台预加载任务。
@@ -126,11 +132,6 @@ class MainActivity : AppCompatActivity() {
     private var lastLiveSwitchMs = 0L
     /** 直播页长按确认键呼出的频道选择浮层 */
     private var pickerDialog: ChannelPickerDialog? = null
-    /** 长按确认键的定时器：到点即弹频道表 */
-    private val pickerLongPressRunnable = Runnable {
-        pickerLongPressFired = true
-        showChannelPicker()
-    }
     /** 本次长按是否已经弹出过频道表（用于吃掉随后的抬起事件，避免重复触发点击） */
     private var pickerLongPressFired = false
     /** 更新下载任务：进度框点「取消」时中断 */
@@ -154,22 +155,8 @@ class MainActivity : AppCompatActivity() {
         }
     /** 直播页上下划动换台手势（在 dispatchTouchEvent 中统一分发，确保收到完整序列） */
     private lateinit var liveSwipe: GestureDetector
-    /**
-     * 顶部信息条（返回 / 换源 / 竖屏 + 状态字）自动淡出的定时器。
-     * 直播时这些控件一直压在画面上，既挡内容又影响观感；几秒没操作就收起来，
-     * 按键或触摸一下屏幕再唤出（见 showOverlay / hideOverlay）。
-     */
-    private val overlayHideRunnable = Runnable { hideOverlay() }
-    /**
-     * TV 播放页底部状态栏（焦点/节目/线路那一排字）的自动收起定时器。
-     * 与顶部条分开计时：用户要的是「进直播 5 秒后收掉」，且播放中的缓冲/换线
-     * 文案更新不应该把这排字反复唤出来。
-     */
-    private val tvStatusHideRunnable = Runnable { hideTvStatusBar() }
     /** 顶部信息条当前是否处于「显示」状态 */
     private var overlayVisible = true
-    /** 节目单浮层只短暂显示，避免长时间盖住画面 */
-    private val hideEpgRunnable = Runnable { epgPanel.visibility = View.GONE }
 
     // 视图
     private lateinit var pageList: View
@@ -226,6 +213,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnFullscreen: Button
     /** 手动换源按钮：弹出当前频道全部线路由用户指定 */
     private lateinit var btnSwitchLine: Button
+    /** 音轨 / 内嵌字幕选择按钮 */
+    private lateinit var btnTracks: Button
+    /** 调试行的两部分文案：卡顿统计与轨道信息分开更新，避免互相覆盖 */
+    private var debugStatsText = ""
+    private var debugTrackText = ""
     /** 播放视图容器：SurfaceView / TextureView 二选一 */
     private lateinit var videoHost: FrameLayout
     /** 当前 PlayerView（切换渲染方式时整体重建） */
@@ -353,6 +345,7 @@ class MainActivity : AppCompatActivity() {
         tvEpgNext = findViewById(R.id.tvEpgNext)
         btnFullscreen = findViewById(R.id.btnFullscreen)
         btnSwitchLine = findViewById(R.id.btnSwitchLine)
+        btnTracks = findViewById(R.id.btnTracks)
         videoHost = findViewById(R.id.videoHost)
 
         // 列数随屏幕自适应；手动布局偏好优先级高于系统 uiMode
@@ -423,6 +416,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnSettings).setOnClickListener { showSettingsDialog() }
         btnFullscreen.setOnClickListener { toggleFullscreen() }
         btnSwitchLine.setOnClickListener { switchSourceManually() }
+        btnTracks.setOnClickListener { showPlaybackTrackDialog() }
         // TV 播放页用遥控左右键替代「返回 / 换源」：左键返回列表，右键切当前频道下一条线路。
         // 手机（包括手动切到手机布局的设备）保持原按钮不变。
         if (isTvUi()) {
@@ -851,7 +845,7 @@ class MainActivity : AppCompatActivity() {
     private fun showMinePage() {
         pageList.visibility = View.GONE
         pageMine.visibility = View.VISIBLE
-        uiHandler.removeCallbacks(tvStatusHideRunnable)
+        uiScheduler.cancel(TOKEN_TV_STATUS_HIDE)
         tvStatusBar.visibility = View.GONE   // 设计图底部状态栏属于直播频道页
         updateNavSelection()                  // 「我的」胶囊标记为当前页，和遥控器焦点分开显示
     }
@@ -964,10 +958,13 @@ class MainActivity : AppCompatActivity() {
             when (event.action) {
                 KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) {
                     pickerLongPressFired = false
-                    uiHandler.postDelayed(pickerLongPressRunnable, PICKER_LONG_PRESS_MS)
+                    uiScheduler.postDelayed(TOKEN_PICKER_LONG_PRESS, PICKER_LONG_PRESS_MS) {
+                        pickerLongPressFired = true
+                        showChannelPicker()
+                    }
                 }
                 KeyEvent.ACTION_UP -> {
-                    uiHandler.removeCallbacks(pickerLongPressRunnable)
+                    uiScheduler.cancel(TOKEN_PICKER_LONG_PRESS)
                     if (pickerLongPressFired) {
                         pickerLongPressFired = false
                         return true
@@ -1537,10 +1534,7 @@ class MainActivity : AppCompatActivity() {
         // 先复位，防抖后异步加载节目单
         tvHeroEpg.text = getString(R.string.hero_playing)
         tvHeroEpgNext.visibility = View.GONE
-        heroEpgRunnable?.let { uiHandler.removeCallbacks(it) }
-        val runnable = Runnable { loadHeroEpg(channel) }
-        heroEpgRunnable = runnable
-        uiHandler.postDelayed(runnable, 250L)
+        uiScheduler.postDelayed(TOKEN_HERO_EPG, 250L) { loadHeroEpg(channel) }
     }
 
     /** 焦点卡 EPG：序号校验，快速滑动时只保留最后一次的结果 */
@@ -1723,6 +1717,9 @@ class MainActivity : AppCompatActivity() {
         releaseVlcFallback()
         playerViewRef?.visibility = View.VISIBLE
         currentChannel = channel
+        // 换台后旧的轨道信息立即作废，等新频道的 onTracksChanged 再填
+        debugTrackText = ""
+        updateDebugLine()
         adapter.setPlayingChannel(channel.name)
         repo.setLastChannelName(channel.name)
         tvPlayerTitle.text = channel.name
@@ -1842,7 +1839,7 @@ class MainActivity : AppCompatActivity() {
     /** 加载当前频道的节目单 */
     private fun loadEpg(channel: Channel) {
         epgPanel.visibility = View.GONE
-        uiHandler.removeCallbacks(hideEpgRunnable)
+        uiScheduler.cancel(TOKEN_HIDE_EPG)
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 epgManager.getNowNext(channel.name, channel.tvgId)
@@ -1868,7 +1865,7 @@ class MainActivity : AppCompatActivity() {
                 "接下来 ${fmt.format(java.util.Date(it.start))} · ${it.title}"
             } ?: ""
             epgPanel.visibility = View.VISIBLE
-            uiHandler.postDelayed(hideEpgRunnable, 8000L)
+            uiScheduler.postDelayed(TOKEN_HIDE_EPG, 8000L) { epgPanel.visibility = View.GONE }
         }
     }
 
@@ -1939,8 +1936,8 @@ class MainActivity : AppCompatActivity() {
                 // 写 tvDebug 而不是 tvStats：tvStats 归 setStatus() 独占，两者共用会被互相覆盖。
                 if (playSettings.showStats) {
                     runOnUiThread {
-                        tvDebug.text = "缓冲：$buffers · 丢帧：$dropped · $bw Kbps"
-                        if (tvDebug.visibility != View.VISIBLE) tvDebug.visibility = View.VISIBLE
+                        debugStatsText = "缓冲：$buffers · 丢帧：$dropped · $bw Kbps"
+                        updateDebugLine()
                     }
                 }
             },
@@ -1951,6 +1948,13 @@ class MainActivity : AppCompatActivity() {
             isPaused = { !pm.player.playWhenReady }
         )
         pm.player.addAnalyticsListener(sd)
+        // 轨道信息（分辨率 / 码率 / 音视频编码）：调试行开启时展示，换台与自适应切码率都会刷新
+        pm.onTrackInfo = { info: PlaybackTrackInfo ->
+            runOnUiThread {
+                debugTrackText = info.summary()
+                updateDebugLine()
+            }
+        }
         pm.onSourceChanged = { _, idx, total ->
             // 播放器内部自动换线 / 手动换线都会走到这里：同步重置卡顿检测，
             // 否则 StallDetector 会把新线路起播缓冲算成上一条线路的卡顿。
@@ -2963,7 +2967,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun showOverlay(autoHideMs: Long = OVERLAY_AUTO_HIDE_MS) {
         if (pagePlayer.visibility != View.VISIBLE) return
-        uiHandler.removeCallbacks(overlayHideRunnable)
+        uiScheduler.cancel(TOKEN_OVERLAY_HIDE)
         overlayVisible = true
         btnRow.visibility = View.VISIBLE
         topPanel.animate().cancel()
@@ -2972,7 +2976,7 @@ class MainActivity : AppCompatActivity() {
             topPanel.alpha = 0f
         }
         if (topPanel.alpha < 1f) topPanel.animate().alpha(1f).setDuration(160L).start()
-        if (autoHideMs > 0L) uiHandler.postDelayed(overlayHideRunnable, autoHideMs)
+        if (autoHideMs > 0L) uiScheduler.postDelayed(TOKEN_OVERLAY_HIDE, autoHideMs) { hideOverlay() }
     }
 
     /** 顶部信息条淡出。只动界面，不碰播放、不碰画幅，所以不会有任何画面抖动。 */
@@ -2980,7 +2984,7 @@ class MainActivity : AppCompatActivity() {
         if (pagePlayer.visibility != View.VISIBLE) return
         // 弹窗开着时不要收：用户可能正对着换源列表/设置/频道表操作
         if (sourceDialog?.isShowing == true || pickerDialog?.isShowing == true) {
-            uiHandler.postDelayed(overlayHideRunnable, 1_500L)
+            uiScheduler.postDelayed(TOKEN_OVERLAY_HIDE, 1_500L) { hideOverlay() }
             return
         }
         overlayVisible = false
@@ -3004,14 +3008,14 @@ class MainActivity : AppCompatActivity() {
      * 用户就会看到这排字一遍遍弹出来。
      */
     private fun showTvStatusBar() {
-        uiHandler.removeCallbacks(tvStatusHideRunnable)
+        uiScheduler.cancel(TOKEN_TV_STATUS_HIDE)
         if (!isTvUi() || pagePlayer.visibility != View.VISIBLE || pageMine.visibility == View.VISIBLE) {
             tvStatusBar.visibility = View.GONE
             return
         }
         tvStatusBar.visibility = View.VISIBLE
         applyTvStatusBarInset()
-        uiHandler.postDelayed(tvStatusHideRunnable, TV_STATUS_HIDE_MS)
+        uiScheduler.postDelayed(TOKEN_TV_STATUS_HIDE, TV_STATUS_HIDE_MS) { hideTvStatusBar() }
     }
 
     /** 收起底部那排字。用 INVISIBLE 保留占位，避免浮层位置变化引起画面重排。 */
@@ -3044,9 +3048,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun closePlayer() {
-        uiHandler.removeCallbacks(pickerLongPressRunnable)
-        uiHandler.removeCallbacks(overlayHideRunnable)
-        uiHandler.removeCallbacks(tvStatusHideRunnable)
+        uiScheduler.cancel(TOKEN_PICKER_LONG_PRESS)
+        uiScheduler.cancel(TOKEN_OVERLAY_HIDE)
+        uiScheduler.cancel(TOKEN_TV_STATUS_HIDE)
         // 退出时把顶部信息条复位成可见，下次进来不会看到一片空白
         topPanel.animate().cancel()
         topPanel.alpha = 1f
@@ -3079,7 +3083,7 @@ class MainActivity : AppCompatActivity() {
         updateMiniPlayButton()
         applyLayoutMode()   // 恢复底部/侧边导航
         epgPanel.visibility = View.GONE
-        uiHandler.removeCallbacks(hideEpgRunnable)
+        uiScheduler.cancel(TOKEN_HIDE_EPG)
         // 手机退出播放恢复竖屏；TV/盒子保持横屏并恢复系统栏
         if (isPhone()) {
             isLandscapePlayback = false
@@ -3218,19 +3222,19 @@ class MainActivity : AppCompatActivity() {
         vRefreshResult.text = sourceRefreshLastResult
 
         // 数值项：选中后按确定弹数字键盘，确认才写入 tag/text
-        bindNumberField(vWindow, "卡顿统计窗口", playSettings.stallWindowS, 1, 60, " 秒")
-        bindNumberField(vCount, "窗口内卡顿几次后切源", playSettings.stallCount, 1, 10, " 次")
-        bindNumberField(vCooldown, "切源冷却", playSettings.stallCooldownS, 3, 60, " 秒")
-        bindNumberField(vRetry, "连续失败重试上限", playSettings.maxRetry, 1, 20, " 次")
-        bindNumberField(vBufMin, "最小缓冲", playSettings.bufferMinS, 5, 60, " 秒")
-        bindNumberField(vBufMax, "最大缓冲", playSettings.bufferMaxS, 10, 120, " 秒")
-        bindNumberField(vPlayStart, "起播缓冲", playSettings.playStartMs, 200, 20000, " 毫秒")
-        bindNumberField(vRebuffer, "卡顿后缓冲", playSettings.rebufferMs, 200, 20000, " 毫秒")
-        bindNumberField(
-            vLiveDelay, "直播延迟", playSettings.liveDelayS, 0,
+        NumberFieldBinder.bind(this, vWindow, "卡顿统计窗口", playSettings.stallWindowS, 1, 60, " 秒") { toast(it) }
+        NumberFieldBinder.bind(this, vCount, "窗口内卡顿几次后切源", playSettings.stallCount, 1, 10, " 次") { toast(it) }
+        NumberFieldBinder.bind(this, vCooldown, "切源冷却", playSettings.stallCooldownS, 3, 60, " 秒") { toast(it) }
+        NumberFieldBinder.bind(this, vRetry, "连续失败重试上限", playSettings.maxRetry, 1, 20, " 次") { toast(it) }
+        NumberFieldBinder.bind(this, vBufMin, "最小缓冲", playSettings.bufferMinS, 5, 60, " 秒") { toast(it) }
+        NumberFieldBinder.bind(this, vBufMax, "最大缓冲", playSettings.bufferMaxS, 10, 120, " 秒") { toast(it) }
+        NumberFieldBinder.bind(this, vPlayStart, "起播缓冲", playSettings.playStartMs, 200, 20000, " 毫秒") { toast(it) }
+        NumberFieldBinder.bind(this, vRebuffer, "卡顿后缓冲", playSettings.rebufferMs, 200, 20000, " 毫秒") { toast(it) }
+        NumberFieldBinder.bind(
+            this, vLiveDelay, "直播延迟", playSettings.liveDelayS, 0,
             PlaybackSettings.MAX_LIVE_DELAY, " 秒"
-        )
-        bindNumberField(vZoomScale, "自定义缩放", playSettings.zoomScalePct, 50, 200, " %")
+        ) { toast(it) }
+        NumberFieldBinder.bind(this, vZoomScale, "自定义缩放", playSettings.zoomScalePct, 50, 200, " %") { toast(it) }
 
         cbStats.isChecked = playSettings.showStats
         cbInsecure.isChecked = playSettings.insecureTls
@@ -3266,19 +3270,19 @@ class MainActivity : AppCompatActivity() {
                     playSettings.rebufferMs, playSettings.liveDelayS, playSettings.maxRetry
                 )
 
-                playSettings.stallWindowS = vWindow.valueOr(PlaybackSettings.DEF_STALL_WINDOW)
-                playSettings.stallCount = vCount.valueOr(PlaybackSettings.DEF_STALL_COUNT)
-                playSettings.stallCooldownS = vCooldown.valueOr(PlaybackSettings.DEF_STALL_COOLDOWN)
-                playSettings.bufferMinS = vBufMin.valueOr(PlaybackSettings.DEF_BUFFER_MIN)
-                playSettings.bufferMaxS = vBufMax.valueOr(PlaybackSettings.DEF_BUFFER_MAX)
-                playSettings.playStartMs = vPlayStart.valueOr(PlaybackSettings.DEF_PLAY_START)
-                playSettings.rebufferMs = vRebuffer.valueOr(PlaybackSettings.DEF_REBUFFER)
-                playSettings.liveDelayS = vLiveDelay.valueOr(PlaybackSettings.DEF_LIVE_DELAY)
-                playSettings.maxRetry = vRetry.valueOr(PlaybackSettings.DEF_MAX_RETRY)
+                playSettings.stallWindowS = NumberFieldBinder.valueOr(vWindow, PlaybackSettings.DEF_STALL_WINDOW)
+                playSettings.stallCount = NumberFieldBinder.valueOr(vCount, PlaybackSettings.DEF_STALL_COUNT)
+                playSettings.stallCooldownS = NumberFieldBinder.valueOr(vCooldown, PlaybackSettings.DEF_STALL_COOLDOWN)
+                playSettings.bufferMinS = NumberFieldBinder.valueOr(vBufMin, PlaybackSettings.DEF_BUFFER_MIN)
+                playSettings.bufferMaxS = NumberFieldBinder.valueOr(vBufMax, PlaybackSettings.DEF_BUFFER_MAX)
+                playSettings.playStartMs = NumberFieldBinder.valueOr(vPlayStart, PlaybackSettings.DEF_PLAY_START)
+                playSettings.rebufferMs = NumberFieldBinder.valueOr(vRebuffer, PlaybackSettings.DEF_REBUFFER)
+                playSettings.liveDelayS = NumberFieldBinder.valueOr(vLiveDelay, PlaybackSettings.DEF_LIVE_DELAY)
+                playSettings.maxRetry = NumberFieldBinder.valueOr(vRetry, PlaybackSettings.DEF_MAX_RETRY)
                 playSettings.showStats = cbStats.isChecked
                 playSettings.autoSwitchOnStall = cbAutoSwitch.isChecked
                 playSettings.zoomMode = zoomValues[spZoom.selectedItemPosition.coerceIn(0, zoomValues.size - 1)]
-                playSettings.zoomScalePct = vZoomScale.valueOr(PlaybackSettings.DEF_ZOOM_SCALE).coerceIn(50, 200)
+                playSettings.zoomScalePct = NumberFieldBinder.valueOr(vZoomScale, PlaybackSettings.DEF_ZOOM_SCALE).coerceIn(50, 200)
                 playSettings.decoderPriority =
                     decoderValues[spDecoder.selectedItemPosition.coerceIn(0, decoderValues.size - 1)]
                 playSettings.renderMode =
@@ -3413,115 +3417,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** 把某个数值格绑成「点确定 → 弹数字键盘 → 确认写入」，不再用 EditText */
-    private fun bindNumberField(
-        target: TextView,
-        label: String,
-        initial: Int,
-        min: Int,
-        max: Int,
-        suffix: String
-    ) {
-        target.tag = initial
-        target.text = displayValue(initial, suffix)
-        target.setOnClickListener {
-            val current = target.valueOr(initial)
-            promptNumber(label, current, min, max, suffix) { picked ->
-                target.tag = picked
-                target.text = displayValue(picked, suffix)
-            }
-        }
-    }
-
-    private fun displayValue(v: Int, suffix: String): String =
-        if (suffix.isBlank()) v.toString() else "$v$suffix"
-
-    private fun TextView.valueOr(default: Int): Int = (tag as? Int) ?: default
-
-    /**
-     * 数字输入弹窗：遥控器方向键选键 + 确定输入，输入完再按一次「确定」才写入。
-     * 打开时预填当前值，所以「不改直接确定」也是安全的。
-     */
-    private fun promptNumber(
-        label: String,
-        current: Int,
-        min: Int,
-        max: Int,
-        suffix: String,
-        onConfirm: (Int) -> Unit
-    ) {
-        val view = layoutInflater.inflate(R.layout.dialog_number_input, null)
-        val tvValue = view.findViewById<TextView>(R.id.tvNumValue)
-        val tvHint = view.findViewById<TextView>(R.id.tvNumHint)
-
-        val buf = StringBuilder(current.toString())
-
-        fun render() {
-            tvValue.text = if (buf.isEmpty()) "—" else buf.toString()
-        }
-
-        fun type(digit: Char) {
-            if (buf.length >= 6) return
-            // 只有范围不含 0 时才禁止「0 开头」。直播延迟这类允许 0=自动 的项，
-            // 如果也拦掉 0，用户就永远输不进「自动」这个合法值。
-            if (buf.isEmpty() && digit == '0' && min > 0) return
-            buf.append(digit)
-            render()
-        }
-
-        fun backspace() {
-            if (buf.isNotEmpty()) buf.deleteCharAt(buf.length - 1)
-            render()
-        }
-
-        mapOf(
-            R.id.key0 to '0', R.id.key1 to '1', R.id.key2 to '2', R.id.key3 to '3',
-            R.id.key4 to '4', R.id.key5 to '5', R.id.key6 to '6', R.id.key7 to '7',
-            R.id.key8 to '8', R.id.key9 to '9'
-        ).forEach { (id, digit) ->
-            view.findViewById<TextView>(id).setOnClickListener { type(digit) }
-        }
-        view.findViewById<TextView>(R.id.keyBack).setOnClickListener { backspace() }
-        view.findViewById<TextView>(R.id.keyClear).setOnClickListener {
-            buf.setLength(0)
-            render()
-        }
-
-        tvHint.text = "范围 $min–$max$suffix · 输完按「确定」"
-        render()
-
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(label)
-            .setView(view)
-            .setPositiveButton("确定", null)
-            .setNegativeButton("取消", null)
-            .create()
-
-        dialog.setOnShowListener {
-            dialog.window?.setBackgroundDrawableResource(R.drawable.bg_dialog_dark)
-            dialog.findViewById<TextView>(androidx.appcompat.R.id.alertTitle)
-                ?.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
-            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
-                val typed = buf.toString().toIntOrNull()
-                if (typed == null) {
-                    toast("请先输入数字")
-                    return@setOnClickListener
-                }
-                val fixed = typed.coerceIn(min, max)
-                dialog.dismiss()
-                if (fixed != typed) toast("已调整为 $fixed$suffix（范围 $min–$max）")
-                onConfirm(fixed)
-            }
-        }
-        dialog.show()
-        // 焦点默认落在「确定」：值不改时按一下就关；要改就往键盘上走
-        try {
-            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).requestFocus()
-        } catch (t: Throwable) {
-            // 个别机型按钮还没 attach，忽略即可
-        }
-    }
-
     /** 释放并重建播放引擎：解码器 / 渲染方式 / 缓冲与卡顿参数改动后必须走这条路 */
     private fun rebuildPlayer() {
         try {
@@ -3540,6 +3435,69 @@ class MainActivity : AppCompatActivity() {
 
     private fun toast(msg: String) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    /** 刷新调试行：卡顿统计与轨道信息分开更新，拼接后统一写入，互不覆盖 */
+    private fun updateDebugLine() {
+        if (!playSettings.showStats) return
+        tvDebug.text = listOf(debugStatsText, debugTrackText)
+            .filter { it.isNotBlank() }
+            .joinToString("\n")
+        if (tvDebug.visibility != View.VISIBLE) tvDebug.visibility = View.VISIBLE
+    }
+
+    /**
+     * 音轨 / 内嵌字幕选择。
+     * 轨道列表来自 Media3 的 Tracks（HLS/TS 里的内嵌字幕同样会以 TEXT 轨出现），
+     * 选中后通过 TrackSelectionOverride 立即生效，不需要重连。
+     */
+    private fun showPlaybackTrackDialog() {
+        val pm = playerManager
+        if (pm == null) {
+            toast("播放器尚未就绪")
+            return
+        }
+        val audioTracks = pm.trackChoices(C.TRACK_TYPE_AUDIO)
+        val subtitleTracks = pm.trackChoices(C.TRACK_TYPE_TEXT)
+        if (audioTracks.isEmpty() && subtitleTracks.isEmpty()) {
+            toast("当前节目没有可切换的音轨或字幕")
+            return
+        }
+        val items = mutableListOf<String>()
+        val actions = mutableListOf<(() -> Unit)?>(null)
+        if (audioTracks.isNotEmpty()) {
+            items.add("— 音轨 —")
+            actions.add(null)
+            audioTracks.forEach { track ->
+                items.add((if (track.selected) "✓ " else "    ") + track.label)
+                actions.add {
+                    pm.selectTrack(C.TRACK_TYPE_AUDIO, track)
+                    toast("已切换音轨：${track.label}")
+                }
+            }
+        }
+        if (subtitleTracks.isNotEmpty()) {
+            items.add("— 字幕 —")
+            actions.add(null)
+            val noneSelected = subtitleTracks.none { it.selected }
+            items.add((if (noneSelected) "✓ " else "    ") + "关闭字幕")
+            actions.add {
+                pm.selectTrack(C.TRACK_TYPE_TEXT, null)
+                toast("已关闭字幕")
+            }
+            subtitleTracks.forEach { track ->
+                items.add((if (track.selected) "✓ " else "    ") + track.label)
+                actions.add {
+                    pm.selectTrack(C.TRACK_TYPE_TEXT, track)
+                    toast("已切换字幕：${track.label}")
+                }
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("音轨与字幕")
+            .setItems(items.toTypedArray()) { _, which -> actions.getOrNull(which)?.invoke() }
+            .setNegativeButton("关闭", null)
+            .show()
     }
 
     /** TV 遥控器返回键：播放中先回列表，不直接退出应用 */
@@ -3565,10 +3523,11 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         com.iptv.player.update.InstallResultReceiver.detach(this)
-        uiHandler.removeCallbacks(overlayHideRunnable)
-        uiHandler.removeCallbacks(pickerLongPressRunnable)
+        uiScheduler.cancel(TOKEN_OVERLAY_HIDE)
+        uiScheduler.cancel(TOKEN_PICKER_LONG_PRESS)
         uiHandler.removeCallbacks(clockRunnable)
-        heroEpgRunnable?.let { uiHandler.removeCallbacks(it) }
+        uiScheduler.cancel(TOKEN_HERO_EPG)
+        uiScheduler.clearAll()
         // 订阅源定时刷新是「自己给自己续期」的循环 Runnable（run 末尾又 postDelayed 一次），
         // 不清掉就会一直持有 Activity 并在退出后继续定时下载源：既是内存泄漏也是意外流量。
         sourceRefreshRunnable?.let { uiHandler.removeCallbacks(it) }
@@ -3595,6 +3554,13 @@ private const val MAX_AUTO_CROP_TRIES = 6
 private const val OVERLAY_AUTO_HIDE_MS = 4_500L
 /** TV 播放页底部状态栏：进直播/按一下之后多久自动收起（毫秒） */
 private const val TV_STATUS_HIDE_MS = 5_000L
+
+/** UiScheduler 任务标识：同名任务只保留最后一次排期 */
+private const val TOKEN_OVERLAY_HIDE = "overlayHide"
+private const val TOKEN_TV_STATUS_HIDE = "tvStatusHide"
+private const val TOKEN_HIDE_EPG = "hideEpg"
+private const val TOKEN_HERO_EPG = "heroEpg"
+private const val TOKEN_PICKER_LONG_PRESS = "pickerLongPress"
 
 /**
  * 换内核时那层「旧画面静止图」，在 VLC 出首帧之后再压多久才淡出。
