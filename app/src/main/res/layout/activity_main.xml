@@ -782,6 +782,7 @@
         android:orientation="vertical"
         android:gravity="center_horizontal"
         android:paddingTop="@dimen/page_padding_top"
+        android:paddingBottom="@dimen/tv_nav_pad_bottom"
         android:background="@drawable/bg_tv_nav_scrim"
         android:visibility="gone">
 
@@ -848,6 +849,49 @@
                 app:icon="@drawable/ic_nav_mine"
                 android:text="@string/nav_mine" />
         </FrameLayout>
+
+        <!-- 把「正在播放」推到侧栏最底部（左下角） -->
+        <View
+            android:layout_width="1dp"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <!--
+            侧栏左下角：当前正在播放的频道名。
+            栏宽只有 116dp，长频道名必须能完全显示 —— 不设 ellipsize，
+            允许换行，同时 autoSize 在 20sp~14sp 之间自动缩：
+            「上海东方卫视高清」这类 8 字名整名显示，不会变成「上海东…」。
+            只给 2 行是算过高度的：12(顶) + 56(logo) + 4×62(胶囊) + 18(标题) + 6 + 48(名字)
+            + 84(让位给底部状态栏) ≈ 472dp，720p 电视（480dp 高）也放得下；3 行会被切掉。
+        -->
+        <TextView
+            android:id="@+id/tvNavPlayingLabel"
+            android:layout_width="@dimen/tv_nav_capsule_w"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="@string/hero_playing"
+            android:textColor="@color/ui_text_tertiary"
+            android:textSize="@dimen/tv_nav_channel_label"
+            android:visibility="gone" />
+
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/tvNavPlayingName"
+            android:layout_width="@dimen/tv_nav_capsule_w"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:maxLines="2"
+            android:text=""
+            android:textColor="@color/ui_text_primary"
+            android:textSize="@dimen/tv_nav_channel_text"
+            android:textStyle="bold"
+            android:visibility="gone"
+            app:autoSizeMaxTextSize="@dimen/tv_nav_channel_text"
+            app:autoSizeMinTextSize="@dimen/tv_nav_channel_min"
+            app:autoSizeStepGranularity="1sp"
+            app:autoSizeTextType="uniform" />
     </LinearLayout>
 
     <!-- ============ TV 底部状态栏：设计图「焦点 CCTV2 … · 7条线路」+ 遥控器按键提示 ============ -->

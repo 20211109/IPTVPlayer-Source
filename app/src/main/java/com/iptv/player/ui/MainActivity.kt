@@ -191,6 +191,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvStatusFocus: TextView
     private lateinit var tvStatusProgram: TextView
     private lateinit var tvStatusLines: TextView
+    /** 左侧栏左下角的「正在播放」频道名（TV 专用） */
+    private lateinit var tvNavPlayingLabel: TextView
+    private lateinit var tvNavPlayingName: TextView
     private lateinit var heroDivider: View
     private lateinit var sectionRow: View
     private lateinit var recyclerView: RecyclerView
@@ -320,6 +323,8 @@ class MainActivity : AppCompatActivity() {
         tvStatusFocus = findViewById(R.id.tvStatusFocus)
         tvStatusProgram = findViewById(R.id.tvStatusProgram)
         tvStatusLines = findViewById(R.id.tvStatusLines)
+        tvNavPlayingLabel = findViewById(R.id.tvNavPlayingLabel)
+        tvNavPlayingName = findViewById(R.id.tvNavPlayingName)
         heroDivider = findViewById(R.id.heroDivider)
         sectionRow = findViewById(R.id.sectionRow)
         recyclerView = findViewById(R.id.recyclerView)
@@ -1626,6 +1631,23 @@ class MainActivity : AppCompatActivity() {
         openChannel(ch)                      // 复用既有起播流程，不碰播放引擎
     }
 
+    /**
+     * 左侧栏左下角「正在播放 频道名」。
+     *
+     * 显示的是**真正在播的频道**（currentChannel），不是焦点卡 —— 焦点频道顶部推荐卡
+     * 和底部状态栏已经在显示，侧栏这块是「回到列表后仍然知道自己在看哪个台」的常驻提示。
+     * 换台、选台弹窗、上下滑切台最后都会走 openChannel，所以只在 openChannel 里更新一次。
+     *
+     * 长频道名不截断：TextView 侧 autoSize 20sp→14sp + 最多 3 行，这里只管文字与显隐。
+     */
+    private fun updateNavPlaying(channel: Channel?) {
+        val name = channel?.name?.trim().orEmpty()
+        val show = isTvUi() && name.isNotEmpty()
+        tvNavPlayingLabel.visibility = if (show) View.VISIBLE else View.GONE
+        tvNavPlayingName.visibility = if (show) View.VISIBLE else View.GONE
+        tvNavPlayingName.text = name
+    }
+
     /** 打开频道开始播放 */
     private fun openChannel(channel: Channel) {
         // 设计图：返回键要回到「刚才看的那个频道」位置。记录进入播放前的焦点频道；
@@ -1643,6 +1665,8 @@ class MainActivity : AppCompatActivity() {
         tvStatusFocus.text = channel.name
         tvStatusProgram.text = cachedProgram(channel)
         tvStatusLines.text = "${channel.sources.size} ${getString(R.string.source_count)}"
+        // 左侧栏左下角同步显示「正在播放 频道名」（TV）
+        updateNavPlaying(channel)
         updateMiniPlayButton()
         // 只有手机布局、多条线路时才显示「换线」按钮；TV 已改用右键换源
         btnSwitchLine.visibility =

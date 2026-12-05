@@ -78,6 +78,14 @@
     <dimen name="tv_header_sub">13sp</dimen>
     <dimen name="tv_search_icon">32dp</dimen>
     <dimen name="tv_nav_text">18sp</dimen>
+    <!-- 侧栏左下角「正在播放」频道名：比导航项(18sp)再大一点，
+         栏宽只有 116dp，所以用 autoSize 在 20sp~14sp 之间缩，长名换行也不截断。
+         pad_bottom 要给底部状态栏让位（tv_status_height 68dp + 16dp 呼吸），
+         否则标签会被状态栏盖住 —— 改 tv_status_height 时这里要同步。 -->
+    <dimen name="tv_nav_channel_text">20sp</dimen>
+    <dimen name="tv_nav_channel_min">14sp</dimen>
+    <dimen name="tv_nav_channel_label">11sp</dimen>
+    <dimen name="tv_nav_pad_bottom">84dp</dimen>
     <!-- 底部状态栏：左侧「焦点 频道名 节目 线路数」是远距离阅读的主信息，
          原来 15sp 在 3 米观看距离上偏小，调到 20sp；右侧按键提示用 16sp，不与主信息抢视线。
          栏高同步 56→68dp，避免 20sp 文字上下贴边。 -->
