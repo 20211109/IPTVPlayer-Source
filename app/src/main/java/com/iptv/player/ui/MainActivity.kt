@@ -523,7 +523,65 @@ class MainActivity : AppCompatActivity() {
      *    读 R.integer.grid_columns 拿到的还是手机那份（3），同样不可靠。
      * 结论：列数必须由代码直接决定，不能依赖资源限定符。
      */
-    private fun gridColumns(): Int = if (isTvUi()) 4 else 1
+    /**
+     * TV 网格固定 4 列 × 4 行：一屏正好 16 个，遥控器按一下就是整屏翻。
+     * 列数用于 GridLayoutManager，行数用于 [applyTvGridRowHeight] 等分行高。
+     */
+    private val tvGridSide = 4
+
+    private fun gridColumns(): Int = if (isTvUi()) tvGridSide else 1
+
+    /**
+     * TV 网格行高：把列表可视区高度按 4 等分，保证一屏正好 4 行**完整**显示。
+     *
+     * 之前 card_height 固定 80dp + 上下 margin 各 10dp，一行占 100dp，4 行要 400dp；
+     * 而 1080p 电视（density 2.0 → 540dp 高）扣掉顶部标题行、分组标签、底部状态栏后，
+     * 列表只剩约 330dp —— 第 4 行必然被状态栏压掉一半，就是用户截图里那个现象。
+     *
+     * 不写死新的固定值，是因为电视分辨率/密度差异很大（720p、1080p、4K），
+     * 固定值在另一台机器上又会错位。这里量一次实际高度再等分，任何机器都刚好 4 行。
+     */
+    private fun applyTvGridRowHeight() {
+        val tv = isTvUi()
+        // TV：4 行铺满可视区，不需要额外底部留白。
+        // recyclerView 是 clipToPadding=false，留着 72dp 反而让最后一行能再往上滚一段，
+        // 「正好 4 行」就不成立了。手机保持原样。
+        val bottomPad = if (tv) 0 else resources.getDimensionPixelSize(R.dimen.list_bottom_pad)
+        if (recyclerView.paddingBottom != bottomPad) {
+            recyclerView.setPadding(
+                recyclerView.paddingLeft, recyclerView.paddingTop,
+                recyclerView.paddingRight, bottomPad
+            )
+        }
+        if (!tv) {
+            adapter.itemHeightPx = 0
+            return
+        }
+        // onCreate 里调用时还没测量，post 常常拿到 height=0；
+        // 所以再挂一个布局回调兜底（只挂一次），拿到真实高度后再算。
+        if (!gridRowHeightListenerAdded) {
+            gridRowHeightListenerAdded = true
+            recyclerView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                applyTvRowHeightNow()
+            }
+        }
+        recyclerView.post { applyTvRowHeightNow() }
+    }
+
+    private var gridRowHeightListenerAdded = false
+
+    private fun applyTvRowHeightNow() {
+        if (!isTvUi()) return
+        val h = recyclerView.height -
+            recyclerView.paddingTop - recyclerView.paddingBottom
+        if (h <= 0) return
+        val margin = resources.getDimensionPixelSize(R.dimen.card_margin)
+        val cardH = (h / tvGridSide - margin * 2).coerceAtLeast(dp(56))
+        if (adapter.itemHeightPx != cardH) {
+            adapter.itemHeightPx = cardH
+            adapter.notifyDataSetChanged()
+        }
+    }
 
     /**
      * 手机底部导航固定 56dp，但全面屏的手势条还会额外占一段系统 insets。
@@ -693,6 +751,10 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.searchBar).visibility = if (tv) View.GONE else View.VISIBLE
         recyclerView.layoutManager = GridLayoutManager(this, gridColumns())
         adapter.submitList(filteredChannels, phoneLayout = !tv, playingName = currentChannel?.name)
+        // 一屏 4 行完整显示：行高按可视区高度等分，不写死固定值
+        applyTvGridRowHeight()
+        // 左侧栏左下角：进入列表页时先显示当前焦点（或列表第一个）频道，之后随焦点实时刷新
+        updateNavPlaying(focusedChannel ?: filteredChannels.firstOrNull())
         updateNavSelection()
         updateClock()
         // 给侧边/底部导航让出空间：保留原有 page_padding，只额外加导航宽度。
@@ -1461,10 +1523,12 @@ class MainActivity : AppCompatActivity() {
         // 手机迷你条只显示当前节目（设计图），不再显示「分组 · N条线路」
         tvHeroSub.text = cachedProgram(channel)
         loadLogoInto(ivHeroLogo, channel)
-        // TV 底部状态栏：设计图「焦点 CCTV2 新闻30分 · 12:00 · 7条线路」
+        // TV 底部状态栏：节目名 + 线路数（频道名已移到左侧栏左下角）
         tvStatusFocus.text = channel.name
         tvStatusProgram.text = cachedProgram(channel)
         tvStatusLines.text = "${channel.sources.size} ${getString(R.string.source_count)}"
+        // 左侧导航栏左下角同步显示当前焦点频道名
+        updateNavPlaying(channel)
 
         // 先复位，防抖后异步加载节目单
         tvHeroEpg.text = getString(R.string.hero_playing)
@@ -1632,18 +1696,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 左侧栏左下角「正在播放 频道名」。
+     * 左侧导航栏左下角：当前焦点频道名（只显示名称，不带「正在播放/焦点」前缀）。
      *
-     * 显示的是**真正在播的频道**（currentChannel），不是焦点卡 —— 焦点频道顶部推荐卡
-     * 和底部状态栏已经在显示，侧栏这块是「回到列表后仍然知道自己在看哪个台」的常驻提示。
-     * 换台、选台弹窗、上下滑切台最后都会走 openChannel，所以只在 openChannel 里更新一次。
-     *
-     * 长频道名不截断：TextView 侧 autoSize 20sp→14sp + 最多 3 行，这里只管文字与显隐。
+     * 底部状态栏空间有限，频道名移到这里后字号可以更大；
+     * 长频道名不截断：autoSize 23sp→15sp + 最多 2 行。
      */
     private fun updateNavPlaying(channel: Channel?) {
         val name = channel?.name?.trim().orEmpty()
         val show = isTvUi() && name.isNotEmpty()
-        tvNavPlayingLabel.visibility = if (show) View.VISIBLE else View.GONE
+        // 只要频道名，不要「正在播放」这类前缀
+        tvNavPlayingLabel.visibility = View.GONE
         tvNavPlayingName.visibility = if (show) View.VISIBLE else View.GONE
         tvNavPlayingName.text = name
     }

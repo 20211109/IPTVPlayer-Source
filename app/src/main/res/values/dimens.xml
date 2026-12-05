@@ -82,8 +82,8 @@
          栏宽只有 116dp，所以用 autoSize 在 20sp~14sp 之间缩，长名换行也不截断。
          pad_bottom 要给底部状态栏让位（tv_status_height 68dp + 16dp 呼吸），
          否则标签会被状态栏盖住 —— 改 tv_status_height 时这里要同步。 -->
-    <dimen name="tv_nav_channel_text">20sp</dimen>
-    <dimen name="tv_nav_channel_min">14sp</dimen>
+    <dimen name="tv_nav_channel_text">23sp</dimen>
+    <dimen name="tv_nav_channel_min">15sp</dimen>
     <dimen name="tv_nav_channel_label">11sp</dimen>
     <dimen name="tv_nav_pad_bottom">84dp</dimen>
     <!-- 底部状态栏：左侧「焦点 频道名 节目 线路数」是远距离阅读的主信息，

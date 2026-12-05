@@ -17,6 +17,9 @@
     <dimen name="hero_badge_pad_h">9dp</dimen>
     <dimen name="hero_badge_gap">8dp</dimen>
     <dimen name="section_title">16sp</dimen>
+    <!-- 行高由 MainActivity.applyTvGridRowHeight() 按可视区高度 4 等分动态算，
+         这里的 card_height 只在测量完成前占位。间距 10→8dp 是为了把省下的高度让给卡片本身：
+         4 行铺满时每行 ≈85dp，间距 8dp 的话卡片还能有 ≈69dp（原来 80dp 但第 4 行会被切掉）。 -->
     <dimen name="card_height">80dp</dimen>
     <dimen name="card_logo_size">40dp</dimen>
     <dimen name="card_padding">5dp</dimen>

@@ -44,6 +44,17 @@ class ChannelAdapter(
     /** 加载失败的台标地址，避免滚动时反复请求同一个坏链接 */
     private val failedLogos = mutableSetOf<String>()
 
+    /**
+     * TV 网格的固定卡片高度（px），0 表示用布局里的 @dimen/card_height。
+     *
+     * 为什么需要：TV 要「一屏正好 4 行 × 4 列 = 16 个」。
+     * 布局里 card_height 是固定 80dp，而 1080p 电视的列表可视区只有约 330dp，
+     * 4 行要 4×(80+2×10)=400dp —— 物理上放不下，第 4 行必然被底部状态栏压掉一半。
+     * 所以由 Activity 量出可视区高度后按 4 等分算出行高传进来，
+     * 任何分辨率/密度下都是完整 4 行，不靠猜固定值。
+     */
+    var itemHeightPx: Int = 0
+
     fun submitList(
         list: List<Channel>,
         numberOffset: Int = 0,
@@ -108,6 +119,7 @@ class ChannelAdapter(
 
     override fun onBindViewHolder(holder: VH, position: Int) {
         val ch = items[position]
+        applyRowHeight(holder)
         holder.name.text = ch.name
         holder.number.text = (numberOffset + position + 1).toString()
 
@@ -142,6 +154,19 @@ class ChannelAdapter(
         }
         holder.itemView.setOnFocusChangeListener { _, hasFocus ->
             if (hasFocus) onChannelFocus(ch)
+        }
+    }
+
+    /**
+     * 只对 TV 主网格的普通卡片生效：按 Activity 算出的行高等分铺满可视区。
+     * 手机列表和选台弹窗的名牌卡不参与，保持各自布局里的高度。
+     */
+    private fun applyRowHeight(holder: VH) {
+        if (itemHeightPx <= 0 || phoneLayout || widePlate) return
+        val lp = holder.itemView.layoutParams ?: return
+        if (lp.height != itemHeightPx) {
+            lp.height = itemHeightPx
+            holder.itemView.layoutParams = lp
         }
     }
 
