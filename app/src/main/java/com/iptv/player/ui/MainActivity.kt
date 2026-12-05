@@ -2529,7 +2529,8 @@ class MainActivity : AppCompatActivity(), SettingsDialogController.Host, Playbac
             return
         }
         val items = mutableListOf<String>()
-        val actions = mutableListOf<(() -> Unit)?>(null)
+        // 必须与 items 严格一一对应：多加一个占位会让点击整体错位一行
+        val actions = mutableListOf<(() -> Unit)?>()
         if (audioTracks.isNotEmpty()) {
             items.add("— 音轨 —")
             actions.add(null)
