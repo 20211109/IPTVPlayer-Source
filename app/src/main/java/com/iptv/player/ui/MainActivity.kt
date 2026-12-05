@@ -360,7 +360,11 @@ class MainActivity : AppCompatActivity() {
             onChannelLongClick = { showChannelActions(it) },
             favorites = favorites,
             onFavoriteClick = { toggleFavorite(it) },
-            programOf = { cachedProgram(it) }
+            programOf = { cachedProgram(it) },
+            // TV 收藏走长按菜单，卡片上不放星标：4 列时把 32dp（24dp 星标 + 8dp 间距）
+            // 全部让给频道名，文字区 67dp → 99dp，「上海东方卫视高清」也能完整显示。
+            // 手机仍保留星标直接点收藏。
+            showStar = !isTvUi()
         )
         recyclerView.layoutManager = GridLayoutManager(this, columns)
         recyclerView.adapter = adapter
@@ -662,6 +666,20 @@ class MainActivity : AppCompatActivity() {
         // 只有「我的」页没有，所以这里只排除「我的」页。
         tvStatusBar.visibility = if (tv && pageMine.visibility != View.VISIBLE) View.VISIBLE else View.GONE
         applyTvStatusBarInset()
+        // 播放页左下角的「节目单」浮层必须抬到 TV 底部状态栏之上。
+        // 状态栏在根布局里、且声明在 pagePlayer 之后，绘制层级高于播放页内容，
+        // 68dp 的栏会把 20dp 边距处的浮层压掉大半 —— 现象就是「手机能看到节目单、TV 看不到」。
+        (epgPanel.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            val want = if (tv) {
+                resources.getDimensionPixelSize(R.dimen.tv_status_height) + dp(16)
+            } else {
+                dp(20)
+            }
+            if (lp.bottomMargin != want) {
+                lp.bottomMargin = want
+                epgPanel.layoutParams = lp
+            }
+        }
         updateKeyHints()   // 播放页/列表页的按键提示文案不同，切页后必须重设
         heroCard.visibility = if (tv) View.GONE else View.VISIBLE
         heroDivider.visibility = if (tv) View.GONE else View.VISIBLE
@@ -920,7 +938,11 @@ class MainActivity : AppCompatActivity() {
             currentGroup + " · " + list.size + " " + getString(R.string.channel_count)
         }
         pickerDialog = ChannelPickerDialog(
-            this, list, currentChannel, groupLabel
+            this, list, currentChannel, groupLabel,
+            // 列数与主网格保持一致（TV 4 列 / 手机 3 列）；不能读 R.integer.grid_columns，
+            // 手动切 TV 布局时那份资源仍是手机值。
+            columns = if (isTvUi()) gridColumns() else 3,
+            tv = isTvUi()
         ) { picked ->
             if (picked !== currentChannel) openChannel(picked)
         }.also { it.show() }

@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- 5 列时每卡仅约 156dp，40dp 台标 + 24dp 星标把频道名挤成 "CC…"；
-         改 4 列后卡片变宽约 25%，频道名可完整显示（用户要求 4×4）。 -->
-    <integer name="grid_columns">4</integer>
-</resources>

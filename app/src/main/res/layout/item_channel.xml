@@ -114,9 +114,11 @@
         </LinearLayout>
 
         <!--
-            收藏星标：本改版曾把它压成 1dp + gone，注释说「收藏走长按菜单」，
-            但长按实际是改台标 —— TV 端从此没有收藏入口。这里恢复可见、可聚焦、
-            可点击的星标，ChannelAdapter 已绑定点击切换收藏；长按改台标保持不变。
+            收藏走「长按频道卡 → 弹出菜单」，TV 网格里不再显示星标。
+            尺寸保持 24dp（不压成 1dp）：外层 LinearLayout 里 visibility=gone 的
+            子 View 本来就不参与测量，右侧文本区（weight=1）会自动吃掉这 32dp
+            （24dp 星标 + 8dp 间距），所以「让位给频道名」靠 GONE 就够了。
+            压成 1dp 反而留坑：哪天 showStar 传 true，会得到一个 1dp 的隐形星标。
         -->
         <ImageView
             android:id="@+id/ivStar"
@@ -127,7 +129,8 @@
             android:src="@drawable/ic_star_off"
             android:contentDescription="@string/favorite_add"
             android:focusable="true"
-            android:clickable="true" />
+            android:clickable="true"
+            android:visibility="gone" />
     </LinearLayout>
 
     <TextView

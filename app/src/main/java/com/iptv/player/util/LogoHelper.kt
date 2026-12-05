@@ -60,6 +60,14 @@ object LogoHelper {
     private fun seriesOf(name: String): String =
         name.replace(Regex("[0-9+\\s-]"), "").lowercase()
 
+    /**
+     * 是否 CCTV 系列。
+     * 选台弹窗的「频道名牌」底色要和本地绘制台标同色（CCTV 深蓝灰 / 地方台深灰），
+     * 否则同一个频道在主网格和弹窗里会像两个台。
+     */
+    fun isCctvSeries(name: String): Boolean =
+        seriesOf(name.trim()).ifBlank { name.trim().lowercase() }.startsWith("cctv")
+
     private fun drawBrandLogo(rawName: String, size: Int): Bitmap {
         val name = rawName.trim().ifBlank { "直播" }
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)

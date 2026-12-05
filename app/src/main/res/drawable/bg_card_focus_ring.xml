@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    选台弹窗卡片的焦点框。
+    卡片里那层「频道名牌」铺满整张卡，会把 bg_channel_card 的白描边盖住，
+    所以焦点态改由 foreground 画在最上层：2dp 内缩 + 3dp 纯白，
+    与主网格卡片的焦点观感保持一致。
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <item android:state_focused="true">
+        <layer-list>
+            <item
+                android:bottom="2dp"
+                android:left="2dp"
+                android:right="2dp"
+                android:top="2dp">
+                <shape android:shape="rectangle">
+                    <solid android:color="@android:color/transparent" />
+                    <corners android:radius="@dimen/card_radius" />
+                    <stroke
+                        android:width="3dp"
+                        android:color="@color/ui_focus_white" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@android:color/transparent" />
+        </shape>
+    </item>
+</selector>

@@ -25,7 +25,15 @@ class ChannelAdapter(
     /** 当前节目文本，由 Activity 从 EPG 缓存里取；没有则回退到分组名 */
     private val programOf: (Channel) -> String = { it.group },
     /** 弹窗选台卡片窄（5 列 ≈156dp），星标占位会把频道名挤没，弹窗里传 false */
-    private val showStar: Boolean = true
+    private val showStar: Boolean = true,
+    /**
+     * 宽版「频道名牌」：整张卡铺一块名牌，频道名直接写在上面（选台弹窗用）。
+     *
+     * 弹窗卡片只有 ~190dp 宽，原来「方台标 + 频道名 + 节目名」横排挤在一起，
+     * 名字只能显示 1 个字。这个模式下改用 item_channel_picker：名牌铺满整张卡，
+     * 名字居中自动缩字号；节目名/星标都不显示。
+     */
+    private val widePlate: Boolean = false
 ) : RecyclerView.Adapter<ChannelAdapter.VH>() {
 
     private val items = mutableListOf<Channel>()
@@ -84,10 +92,16 @@ class ChannelAdapter(
         val star: ImageView = view.findViewById(R.id.ivStar)
         /** 分组 + 直播标识所在整行 */
         val metaRow: View = view.findViewById<View>(R.id.tvGroup).parent as View
+        /** 宽版名牌底板；普通卡片没有这个 ID，取到 null */
+        val plate: View? = view.findViewById(R.id.logoPlate)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
-        val layout = if (phoneLayout) R.layout.item_channel_phone else R.layout.item_channel
+        val layout = when {
+            phoneLayout -> R.layout.item_channel_phone
+            widePlate -> R.layout.item_channel_picker
+            else -> R.layout.item_channel
+        }
         val v = LayoutInflater.from(parent.context).inflate(layout, parent, false)
         return VH(v)
     }
@@ -133,6 +147,10 @@ class ChannelAdapter(
 
     /** 台标：本地绘制图先占位，网络台标异步覆盖；失败保持本地图 */
     private fun bindLogo(holder: VH, ch: Channel) {
+        if (widePlate) {
+            bindPlate(holder, ch)
+            return
+        }
         val ctx = holder.itemView.context
         val local: android.graphics.Bitmap = LogoHelper.localLogo(ctx, ch)
         holder.logoSymbol.visibility = View.GONE
@@ -152,6 +170,30 @@ class ChannelAdapter(
                 }
             )
         }
+    }
+
+    /**
+     * 宽版名牌：整块底色 + 居中频道名。
+     *
+     * 这里刻意不用 LogoHelper 的方形绘制台标 —— 那是 192×192 的方图，
+     * 放进 190×80 的名牌里只会缩成中间一小块，铺不满。
+     * 底色按 CCTV / 地方台分两档，和主网格里方形台标的配色保持一致。
+     */
+    private fun bindPlate(holder: VH, ch: Channel) {
+        val bgRes = if (LogoHelper.isCctvSeries(ch.name)) {
+            R.drawable.bg_channel_plate_cctv
+        } else {
+            R.drawable.bg_channel_plate
+        }
+        // 复用 ViewHolder 时不重复换 drawable，避免滚动时反复新建
+        if (holder.plate?.getTag(R.id.logoPlate) != bgRes) {
+            holder.plate?.setBackgroundResource(bgRes)
+            holder.plate?.setTag(R.id.logoPlate, bgRes)
+        }
+        holder.logoSymbol.text = ch.name
+        holder.logoSymbol.visibility = View.VISIBLE
+        holder.logoImage.setImageDrawable(null)
+        holder.logoImage.visibility = View.GONE
     }
 
     override fun getItemCount() = items.size

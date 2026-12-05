@@ -882,11 +882,16 @@
             android:maxLines="1"
             android:ellipsize="end" />
 
+        <!-- 节目名长度不可控：给 weight=1 + width=0dp，让它自己吃掉剩余宽度并省略，
+             而不是把右侧「OK 播放/确认」那排按键提示挤出屏幕。
+             字号从 15sp 提到 20sp 后，这一条是唯一会溢出的地方。 -->
         <TextView
             android:id="@+id/tvStatusProgram"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_weight="1"
             android:layout_marginStart="10dp"
+            android:minWidth="0dp"
             android:text=""
             android:textSize="@dimen/tv_status_text"
             android:textColor="@color/ui_text_secondary"
@@ -903,11 +908,6 @@
             android:textColor="@color/ui_text_secondary"
             android:maxLines="1" />
 
-        <View
-            android:layout_width="0dp"
-            android:layout_height="1dp"
-            android:layout_weight="1" />
-
         <!--
             按键提示：文案随页面切换（列表页 / 播放页用途完全不同），
             由 MainActivity.updateKeyHints() 动态设置，这里只保留初始值（列表页）。
@@ -922,7 +922,7 @@
             android:paddingTop="3dp"
             android:paddingBottom="3dp"
             android:text="@string/tv_hint_ok"
-            android:textSize="@dimen/tv_status_text"
+            android:textSize="@dimen/tv_status_hint"
             android:textColor="@color/ui_text_secondary" />
 
         <TextView
@@ -936,7 +936,7 @@
             android:paddingTop="3dp"
             android:paddingBottom="3dp"
             android:text="@string/tv_hint_move"
-            android:textSize="@dimen/tv_status_text"
+            android:textSize="@dimen/tv_status_hint"
             android:textColor="@color/ui_text_secondary" />
 
         <TextView
@@ -950,7 +950,7 @@
             android:paddingTop="3dp"
             android:paddingBottom="3dp"
             android:text="@string/tv_hint_group"
-            android:textSize="@dimen/tv_status_text"
+            android:textSize="@dimen/tv_status_hint"
             android:textColor="@color/ui_text_secondary" />
 
         <TextView
@@ -964,7 +964,7 @@
             android:paddingTop="3dp"
             android:paddingBottom="3dp"
             android:text="@string/tv_hint_back"
-            android:textSize="@dimen/tv_status_text"
+            android:textSize="@dimen/tv_status_hint"
             android:textColor="@color/ui_text_secondary" />
     </LinearLayout>
 

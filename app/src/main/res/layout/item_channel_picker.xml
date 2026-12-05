@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    TV 选台弹窗专用频道卡：整张卡就是一块「频道名牌」。
+
+    为什么单独一份布局：
+    弹窗里卡片只有 ~190dp 宽，原来那份卡（40dp 方台标 + 右侧频道名 + 右侧节目名）
+    三样东西挤在一条 190dp 的横排里，频道名只能显示 1 个字（"唐…"、"上…"），
+    等于没显示。所以这里把「名牌」铺满整张卡，频道名直接写在名牌上居中，
+    长名按 card_name → card_name_min 自动缩字号，最多两行。
+
+    焦点：名牌铺满会把 bg_channel_card 的白描边盖住，
+    焦点白框改由 android:foreground（bg_card_focus_ring）画在最上层。
+
+    红条 / 红点只给正在播放的频道（沿用「一屏一个红」）。
+-->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/card"
+    android:layout_width="match_parent"
+    android:layout_height="@dimen/card_height"
+    android:layout_margin="@dimen/card_margin"
+    android:background="@drawable/bg_channel_card"
+    android:clipChildren="false"
+    android:clickable="true"
+    android:focusable="true"
+    android:foreground="@drawable/bg_card_focus_ring"
+    android:stateListAnimator="@animator/focus_scale">
+
+    <!-- 名牌：match_parent × match_parent，铺满整张卡 -->
+    <FrameLayout
+        android:id="@+id/logoPlate"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_channel_plate">
+
+        <TextView
+            android:id="@+id/tvLogo"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:maxLines="2"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:text="CCTV1"
+            android:textColor="@color/ui_text_primary"
+            android:textSize="@dimen/card_name"
+            android:textStyle="bold"
+            app:autoSizeMaxTextSize="@dimen/card_name"
+            app:autoSizeMinTextSize="@dimen/card_name_min"
+            app:autoSizeStepGranularity="1sp"
+            app:autoSizeTextType="uniform" />
+
+        <!-- 弹窗里只用文字名牌，网络台标不参与（否则会盖掉频道名） -->
+        <ImageView
+            android:id="@+id/ivLogo"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="台标"
+            android:padding="2dp"
+            android:scaleType="fitCenter"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <!-- 正在播放：左侧红条（上下各缩 10dp，避免顶到卡片圆角外面） -->
+    <View
+        android:id="@+id/playStripe"
+        android:layout_width="3dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="start|center_vertical"
+        android:layout_marginTop="10dp"
+        android:layout_marginBottom="10dp"
+        android:background="@drawable/bg_play_stripe"
+        android:visibility="gone" />
+
+    <!-- 正在播放：右上角红点 -->
+    <TextView
+        android:id="@+id/tvScore"
+        android:layout_width="6dp"
+        android:layout_height="6dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="10dp"
+        android:layout_marginEnd="10dp"
+        android:background="@drawable/bg_dot_live"
+        android:visibility="gone" />
+
+    <!--
+        下面这些 ID 是给 ChannelAdapter 的绑定逻辑占位用的（同一套绑定代码要能跑两种卡）。
+        弹窗里不显示：频道名已经在名牌上了，节目名/星标/序号都不需要。
+        弹窗调用时 showStar 传 false，所以星标不会被打开。
+    -->
+    <TextView
+        android:id="@+id/tvName"
+        android:layout_width="1dp"
+        android:layout_height="1dp"
+        android:text="CCTV1"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/tvGroup"
+        android:layout_width="1dp"
+        android:layout_height="1dp"
+        android:text=""
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/tvNumber"
+        android:layout_width="1dp"
+        android:layout_height="1dp"
+        android:text="1"
+        android:visibility="gone" />
+
+    <ImageView
+        android:id="@+id/ivStar"
+        android:layout_width="1dp"
+        android:layout_height="1dp"
+        android:contentDescription="@string/favorite_add"
+        android:src="@drawable/ic_star_off"
+        android:visibility="gone" />
+</FrameLayout>

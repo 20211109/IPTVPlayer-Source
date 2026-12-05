@@ -34,6 +34,14 @@
     <!-- 焦点描边固定纯白（方案 2.3 / 5.3），两端一致，不随色板变化 -->
     <color name="ui_focus_white">#FFFFFFFF</color>
 
+    <!-- ========== 选台弹窗「频道名牌」底色 ==========
+         与 LogoHelper 本地绘制台标同色：CCTV 系列深蓝灰、地方台深灰。
+         弹窗里卡片只有 ~190dp 宽，名牌要铺满整张卡，所以底色必须和台标一致，
+         否则同一个频道在主网格（台标色）和弹窗（名牌色）里会像两个台。 -->
+    <color name="logo_plate_cctv">#FF223047</color>
+    <color name="logo_plate_local">#FF2A2A2E</color>
+    <color name="logo_plate_border">#33FFFFFF</color>
+
     <!-- ========== TV 方案 F（手动切 TV 布局时由 Theme.IPTVPlayer.Tv 使用） ========== -->
     <color name="ui_tv_bg_top">#FF373B42</color>
     <color name="ui_tv_bg_bottom">#FF2F333A</color>

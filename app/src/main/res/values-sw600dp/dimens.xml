@@ -57,7 +57,8 @@
     <dimen name="tv_nav_width">132dp</dimen>
     <dimen name="tv_nav_capsule_w">116dp</dimen>
     <dimen name="tv_nav_capsule_h">54dp</dimen>
-    <dimen name="tv_status_height">52dp</dimen>
+    <dimen name="tv_status_height">64dp</dimen>
     <dimen name="tv_status_pad">24dp</dimen>
-    <dimen name="tv_status_text">13sp</dimen>
+    <dimen name="tv_status_text">18sp</dimen>
+    <dimen name="tv_status_hint">15sp</dimen>
 </resources>
