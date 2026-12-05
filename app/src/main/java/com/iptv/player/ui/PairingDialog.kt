@@ -38,24 +38,54 @@ class PairingDialog(
         pageHint?.let { findViewById<TextView>(R.id.tvPairHint).text = it }
         inputHint?.let { findViewById<EditText>(R.id.etM3u).hint = it }
 
-        val ip = NetworkUtils.getLocalIp(context)
-        val url = "http://$ip:8899"
-        findViewById<TextView>(R.id.tvPairUrl).text = url
-        findViewById<ImageView>(R.id.ivQr).setImageBitmap(QrCodeGenerator.generate(url))
+        // 先启动服务、拿到真正绑定成功的端口，再生成二维码：
+        // 8899 被其他应用占用时，旧逻辑仍把 8899 写进二维码，手机必然打不开。
+        val handler = android.os.Handler(context.mainLooper)
+        val pairTitle = pageTitle ?: context.getString(R.string.pairing_title)
+        val pairHint = pageHint ?: context.getString(R.string.pairing_hint)
+        val pairPlaceholder = inputHint ?: context.getString(R.string.hint_m3u)
+        var bound: PairingServer? = null
+        for (port in 8899..8908) {
+            val candidate = PairingServer(
+                port = port,
+                onSubmit = { text, isUrl ->
+                    handler.post {
+                        onSubmit(text, isUrl)
+                        dismiss()
+                    }
+                },
+                pageTitle = pairTitle,
+                pageHint = pairHint,
+                urlPlaceholder = pairPlaceholder
+            )
+            if (candidate.startSafely()) {
+                bound = candidate
+                break
+            }
+            candidate.stopSafely()
+        }
+        server = bound
 
-        // 启动局域网配对服务
-        server = PairingServer(
-            onSubmit = { text, isUrl ->
-                android.os.Handler(context.mainLooper).post {
-                    onSubmit(text, isUrl)
-                    dismiss()
-                }
-            },
-            pageTitle = pageTitle ?: context.getString(R.string.pairing_title),
-            pageHint = pageHint ?: context.getString(R.string.pairing_hint),
-            urlPlaceholder = inputHint ?: context.getString(R.string.hint_m3u)
-        )
-        server?.startSafely()
+        val tvUrl = findViewById<TextView>(R.id.tvPairUrl)
+        val ivQr = findViewById<ImageView>(R.id.ivQr)
+        val ip = NetworkUtils.getLocalIp(context)
+        val active = bound
+        when {
+            active == null -> {
+                // 不显示一个连不上的二维码，直接说明原因，手动输入仍可用
+                ivQr.setImageDrawable(null)
+                tvUrl.text = "配对服务启动失败：端口被占用或网络不可用，请重试，或在下方手动输入"
+            }
+            ip.isNullOrBlank() -> {
+                ivQr.setImageDrawable(null)
+                tvUrl.text = "没获取到电视的局域网 IP，请检查网络后重试，或在下方手动输入"
+            }
+            else -> {
+                val url = "http://$ip:${active.actualPort}"
+                tvUrl.text = url
+                ivQr.setImageBitmap(QrCodeGenerator.generate(url))
+            }
+        }
 
         findViewById<Button>(R.id.btnManualConfirm).setOnClickListener {
             val text = findViewById<EditText>(R.id.etM3u).text.toString().trim()

@@ -23,12 +23,19 @@ class PairingServer(
     var isRunning = false
         private set
 
-    fun startSafely() {
-        try {
+    /** 实际绑定成功的端口：8899 被占用时会顺延，二维码必须用这个值 */
+    val actualPort: Int
+        get() = listeningPort
+
+    /** 启动服务；端口被占用/网络不可用时返回 false，由调用方提示用户 */
+    fun startSafely(): Boolean {
+        return try {
             start(3000, false) // 3s 超时, 非后台线程
             isRunning = true
+            true
         } catch (e: Exception) {
             isRunning = false
+            false
         }
     }
 

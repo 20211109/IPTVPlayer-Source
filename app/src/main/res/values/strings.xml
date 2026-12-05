@@ -8,7 +8,7 @@
     <string name="btn_speedtest">一键测速</string>
     <string name="empty_hint">还没有直播源\n点击「直播频道」右侧的「直播源」扫码或手动添加</string>
     <string name="pairing_title">用手机/电脑填写</string>
-    <string name="pairing_hint">用手机或电脑扫描下方二维码，在打开的网页里粘贴 M3U 地址并提交，本机会自动收到。</string>
+    <string name="pairing_hint">用手机或电脑扫描下方二维码，在打开的网页里粘贴 M3U 地址并提交，本机会自动收到。手机需与电视连接同一个路由器；若网页打不开，请检查路由器是否开启 AP 隔离或访客网络。</string>
     <string name="manual_input">手动输入</string>
     <string name="hint_m3u">粘贴 M3U 订阅地址或播放列表文本</string>
     <string name="confirm">确定</string>
