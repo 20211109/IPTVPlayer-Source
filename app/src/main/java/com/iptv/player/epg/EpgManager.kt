@@ -58,6 +58,8 @@ class EpgManager(context: Context) {
         private const val CACHE_MS = 30 * 60 * 1000L
         private const val NEGATIVE_CACHE_MS = 5 * 60 * 1000L
         private const val DEFAULT_PROGRAM_MS = 30 * 60 * 1000L
+        /** 时钟兜底容差：设备时间偏 3 小时以内，仍按「最接近的一条」显示节目 */
+        private const val CLOCK_TOLERANCE_MS = 3 * 60 * 60 * 1000L
         private val TZ_SH = TimeZone.getTimeZone("Asia/Shanghai")
     }
 
@@ -533,15 +535,32 @@ class EpgManager(context: Context) {
         if (list.isNullOrEmpty()) return null
         val nowMs = System.currentTimeMillis()
         return list.lastOrNull { it.start <= nowMs && it.end > nowMs }
+            ?: nearestProgram(list, nowMs)
     }
 
     private fun toNowNext(list: List<Program>?): NowNext? {
         if (list.isNullOrEmpty()) return null
         val nowMs = System.currentTimeMillis()
         val now = list.lastOrNull { it.start <= nowMs && it.end > nowMs }
-        val next = list.firstOrNull { it.start > nowMs }
+            ?: nearestProgram(list, nowMs)
+        val next = list.firstOrNull { it.start > (now?.end ?: nowMs) }
         return if (now == null && next == null) null else NowNext(now, next)
     }
+
+    /**
+     * 设备时钟和节目表对不上时的兜底。
+     *
+     * 节目表里的时间来自服务器，判断「现在正在播哪一条」用的是设备时钟。
+     * 电视盒子（尤其是没有电池 RTC 的老盒子）开机后系统时间常常是错的，
+     * 于是「覆盖当前时间的那一条」永远匹配不到，卡片和底部状态栏就退回显示分组名 ——
+     * 手机时钟准所以正常、TV 整块 EPG 为空，就是这么来的。
+     *
+     * 退一步：没有任何节目覆盖当前时间时，取开始时间离现在最近的一条。
+     * 限制在 ±3 小时内，避免把昨天的节目当成今天的显示出来。
+     */
+    private fun nearestProgram(list: List<Program>, nowMs: Long): Program? =
+        list.filter { Math.abs(it.start - nowMs) <= CLOCK_TOLERANCE_MS }
+            .minByOrNull { Math.abs(it.start - nowMs) }
 
     // ---------------- 网络 ----------------
 

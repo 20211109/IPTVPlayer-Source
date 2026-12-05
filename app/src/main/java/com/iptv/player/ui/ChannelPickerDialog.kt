@@ -1,7 +1,6 @@
 package com.iptv.player.ui
 
 import android.app.Activity
-import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
@@ -28,6 +27,16 @@ class ChannelPickerDialog(
     private val items: List<Channel>,
     private val current: Channel?,
     private val groupLabel: String,
+    /**
+     * 列数由调用方按「当前生效的布局」决定。
+     *
+     * 以前这里读 R.integer.grid_columns：那份资源只在系统 uiMode == TELEVISION 时
+     * 才是 TV 的那一份，而本应用支持手动切 TV 布局 —— 手动切换时读到的还是手机值 3，
+     * 于是主网格 4 列、选台弹窗 3 列，同一个频道卡在两处宽度完全不同。
+     */
+    private val columns: Int,
+    /** 是否按 TV 尺寸摆弹窗；同样不能用系统 uiMode 判断（手动切布局时它不准） */
+    private val tv: Boolean,
     private val onPick: (Channel) -> Unit
 ) {
     private var dialog: AlertDialog? = null
@@ -40,15 +49,13 @@ class ChannelPickerDialog(
         // 窗体外框按屏幕比例先定好，再交给弹窗：这样频道多时不会把弹窗顶到全屏、
         // 频道少时也不会缩成一条细边（列表用 weight 填满剩余高度）
         val metrics = activity.resources.displayMetrics
-        val tv = activity.resources.configuration.uiMode and
-            Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
         val w = (metrics.widthPixels * if (tv) 0.86f else 0.94f).toInt()
         val h = (metrics.heightPixels * if (tv) 0.78f else 0.62f).toInt()
 
         val view = LayoutInflater.from(activity).inflate(R.layout.dialog_channel_picker, null)
         view.layoutParams = ViewGroup.LayoutParams(w, h)
         val rv = view.findViewById<RecyclerView>(R.id.rvPicker)
-        rv.layoutManager = GridLayoutManager(activity, activity.resources.getInteger(R.integer.grid_columns))
+        rv.layoutManager = GridLayoutManager(activity, columns)
         val adapter = ChannelAdapter(
             onChannelClick = { ch ->
                 dismiss()

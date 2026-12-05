@@ -63,9 +63,11 @@
     <dimen name="tv_nav_width">132dp</dimen>
     <dimen name="tv_nav_capsule_w">116dp</dimen>
     <dimen name="tv_nav_capsule_h">54dp</dimen>
-    <dimen name="tv_status_height">56dp</dimen>
+    <!-- 与 values/dimens.xml 保持一致：焦点信息 20sp / 按键提示 16sp / 栏高 68dp -->
+    <dimen name="tv_status_height">68dp</dimen>
     <dimen name="tv_status_pad">24dp</dimen>
-    <dimen name="tv_status_text">15sp</dimen>
+    <dimen name="tv_status_text">20sp</dimen>
+    <dimen name="tv_status_hint">16sp</dimen>
 
     <!-- ===== TV 方案 F：组件圆角 / 字号令牌 ===== -->
     <dimen name="chip_radius">22dp</dimen>

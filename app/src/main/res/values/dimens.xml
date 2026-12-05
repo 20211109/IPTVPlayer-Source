@@ -78,9 +78,13 @@
     <dimen name="tv_header_sub">13sp</dimen>
     <dimen name="tv_search_icon">32dp</dimen>
     <dimen name="tv_nav_text">18sp</dimen>
-    <dimen name="tv_status_height">56dp</dimen>
+    <!-- 底部状态栏：左侧「焦点 频道名 节目 线路数」是远距离阅读的主信息，
+         原来 15sp 在 3 米观看距离上偏小，调到 20sp；右侧按键提示用 16sp，不与主信息抢视线。
+         栏高同步 56→68dp，避免 20sp 文字上下贴边。 -->
+    <dimen name="tv_status_height">68dp</dimen>
     <dimen name="tv_status_pad">24dp</dimen>
-    <dimen name="tv_status_text">15sp</dimen>
+    <dimen name="tv_status_text">20sp</dimen>
+    <dimen name="tv_status_hint">16sp</dimen>
 
     <!-- ===== 最终方案新增：组件圆角 / 字号令牌（手机方案 1） ===== -->
     <dimen name="chip_radius">17dp</dimen>

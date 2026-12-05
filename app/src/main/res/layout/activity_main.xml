@@ -922,7 +922,7 @@
             android:paddingTop="3dp"
             android:paddingBottom="3dp"
             android:text="@string/tv_hint_ok"
-            android:textSize="@dimen/tv_status_text"
+            android:textSize="@dimen/tv_status_hint"
             android:textColor="@color/ui_text_secondary" />
 
         <TextView
@@ -936,7 +936,7 @@
             android:paddingTop="3dp"
             android:paddingBottom="3dp"
             android:text="@string/tv_hint_move"
-            android:textSize="@dimen/tv_status_text"
+            android:textSize="@dimen/tv_status_hint"
             android:textColor="@color/ui_text_secondary" />
 
         <TextView
@@ -950,7 +950,7 @@
             android:paddingTop="3dp"
             android:paddingBottom="3dp"
             android:text="@string/tv_hint_group"
-            android:textSize="@dimen/tv_status_text"
+            android:textSize="@dimen/tv_status_hint"
             android:textColor="@color/ui_text_secondary" />
 
         <TextView
@@ -964,7 +964,7 @@
             android:paddingTop="3dp"
             android:paddingBottom="3dp"
             android:text="@string/tv_hint_back"
-            android:textSize="@dimen/tv_status_text"
+            android:textSize="@dimen/tv_status_hint"
             android:textColor="@color/ui_text_secondary" />
     </LinearLayout>
 
