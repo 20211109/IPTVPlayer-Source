@@ -192,6 +192,8 @@ class PlayerManager(
     private var currentSourceIndex = -1
     /** 线路健康度：按历史起播成功/失败排序候选线路，坏线路自动靠后 */
     private val health = SourceHealthStore(context)
+    /** 频道级记忆：上次真正播成功的是哪条线路（按 URL 摘要记，重排/删源都不受影响） */
+    private val sourceMemory = SourceMemoryStore(context)
     private val triedIndices = mutableSetOf<Int>()
 
     /** 当前线路是否已经成功出过画面。true = 锁台，禁止一切自动换线路 */
@@ -575,7 +577,18 @@ class PlayerManager(
                 // 真正出画面：确认这条线路可用，进入锁台状态
                 if (state == Player.STATE_READY && player.playWhenReady) {
                     // 首次出画面：这条线路可用，记一次成功（播放中的重连不重复计入）
-                    if (!hasEverPlayed) health.noteSuccess(currentSourceUrl())
+                    if (!hasEverPlayed) {
+                        health.noteSuccess(currentSourceUrl())
+                        // 记住「这个频道上次看的是哪条线路」：下次起播优先按 URL 找回它，
+                        // 服务端重排/删掉前面的线路也不会串到别的线路上
+                        currentChannel?.let { ch ->
+                            sourceMemory.remember(
+                                ch.normalizedName(),
+                                currentSourceUrl(),
+                                currentSourceIndex
+                            )
+                        }
+                    }
                     hasEverPlayed = true
                     consecutiveFailures = 0
                     countedFailureSourceIndex = -1
@@ -1015,7 +1028,26 @@ class PlayerManager(
         return health.sort(channel.sources, candidates)
     }
 
-    /** 起播一个频道：从第一条线路、当前直播点开始；没有任何源时给出提示 */
+    /**
+     * 起播线路：优先回到上次真正播成功的那条。
+     *
+     * 查找顺序固定为 URL → 下标 → 健康度排序后的第一条：
+     * - URL 还在：服务端重排、删掉别的线路都不影响，仍然播同一条；
+     * - URL 没了（聚合源整批换 IP）：退回上次的下标，尽量保持原来的位置习惯；
+     * - 下标也越界：按原来的健康度排序从头试。
+     * 记忆只影响「先试哪条」，失败后仍走原有的自动换线逻辑，不会把频道锁死。
+     */
+    private fun preferredStartIndex(channel: Channel, ranked: List<Int>): Int {
+        val memory = sourceMemory.recall(channel.normalizedName()) ?: return ranked.first()
+        val byUrl = channel.sources.indexOfFirst {
+            SourceMemoryStore.urlHash(it.url) == memory.urlHash
+        }
+        if (byUrl >= 0) return byUrl
+        if (memory.index in channel.sources.indices) return memory.index
+        return ranked.first()
+    }
+
+    /** 起播一个频道：优先上次播成功的那条线路，否则按健康度排序取第一条；没有任何源时给出提示 */
     fun playChannel(channel: Channel) {
         currentChannel = channel
         // 换台 = 重新给一份换线预算，并按新频道重置所有换线计数 / 冷却
@@ -1040,7 +1072,7 @@ class PlayerManager(
             return
         }
         // 直播流用 C.TIME_UNSET：让它从"当前直播点"起播，而不是从时移窗口最开头回放
-        switchTo(ranked.first(), positionMs = C.TIME_UNSET)
+        switchTo(preferredStartIndex(channel, ranked), positionMs = C.TIME_UNSET)
     }
 
     /**
