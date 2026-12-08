@@ -14,6 +14,12 @@ object M3uParser {
     private val extInfRegex = Regex("""^#EXTINF:(-?\d+)\s*(.*)$""", RegexOption.IGNORE_CASE)
 
     /**
+     * 订阅列表地址形如 `http://host:port/sub/{token}/tv.m3u`。
+     * 第 1 组 = 上报站点根地址（允许站点部署在子路径下），第 2 组 = 订阅令牌。
+     */
+    private val subUrlRegex = Regex("""^(.*?)/sub/([^/?#]+)/""")
+
+    /**
      * @param content 播放列表文本
      * @param baseUrl 列表来源地址，用于解析相对路径
      */
@@ -28,7 +34,13 @@ object M3uParser {
         var pendingGroup: String = "默认"
         var pendingLogo: String = ""
         var pendingId: String = ""
+        var pendingStreamId: String = ""
         var lastGroup: String = "默认"
+
+        // 质量回传所需的站点地址与令牌：来自列表地址，不是来自条目本身
+        val sub = subUrlRegex.find(baseUrl)
+        val reportBase = sub?.groupValues?.getOrNull(1).orEmpty()
+        val reportToken = sub?.groupValues?.getOrNull(2).orEmpty()
 
         for (line in lines) {
             when {
@@ -44,6 +56,8 @@ object M3uParser {
                     pendingName = displayName.ifBlank { tvgName }.ifBlank { null }
                     pendingId = attributeMap["tvg-id"] ?: ""
                     pendingLogo = attributeMap["tvg-logo"] ?: ""
+                    // 订阅服务端给每条线路带 stream-id，播放器据此回传质量
+                    pendingStreamId = attributeMap["stream-id"] ?: ""
                     pendingGroup = attributeMap["group-title"]?.ifBlank { lastGroup } ?: lastGroup
                 }
 
@@ -71,12 +85,20 @@ object M3uParser {
                     }
                     // 去重：同名频道下相同 URL 不重复加入
                     if (channel.sources.none { it.url == fullUrl }) {
-                        channel.sources.add(Source(url = fullUrl))
+                        channel.sources.add(
+                            Source(
+                                url = fullUrl,
+                                streamId = pendingStreamId,
+                                reportToken = reportToken,
+                                reportBase = reportBase
+                            )
+                        )
                     }
                     pendingName = null
                     pendingGroup = lastGroup
                     pendingLogo = ""
                     pendingId = ""
+                    pendingStreamId = ""
                 }
             }
         }

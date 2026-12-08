@@ -13,6 +13,10 @@ class PlaybackSettings(context: Context) {
         const val KEY_STALL_WINDOW = "stall_window_s"          // 卡顿统计窗口（秒）
         const val KEY_STALL_COUNT = "stall_count"              // 窗口内卡顿次数阈值
         const val KEY_STALL_COOLDOWN = "stall_cooldown_s"      // 切源冷却（秒）
+        // 卡顿换源方式：true = 连续卡顿达到设定秒数就直接换线（不看窗口内次数）
+        const val KEY_STALL_BY_SECS = "stall_by_secs_v1"
+        // 连续卡顿多少秒就换源：仅在上面的开关打开时生效
+        const val KEY_STALL_SECS = "stall_secs_v1"
         // 换 key：v1.26 起默认缓冲加大（10/25 → 15/40，卡顿后 3s → 4s），
         // 老用户 SharedPreferences 里如果存过旧值，换 key 才能让新默认值生效。
         const val KEY_BUFFER_MIN = "buffer_min_s_v2"           // 最小缓冲（秒）
@@ -51,6 +55,18 @@ class PlaybackSettings(context: Context) {
         const val DEF_STALL_WINDOW = 12
         const val DEF_STALL_COUNT = 3
         const val DEF_STALL_COOLDOWN = 10
+        /**
+         * 默认按「卡顿持续秒数」换源。
+         *
+         * 用户反馈「窗口内凑够几次才换」在电视上体验很差：眼睛看到的是画面一直转圈，
+         * 而旧逻辑要等第二次、第三次卡顿才动作。改成「卡满 N 秒立即换」更直观，
+         * 且 N 秒一到就换，最多黑屏 N 秒。不想要的话可以关掉开关回到旧的次数判定。
+         */
+        const val DEF_STALL_BY_SECS = true
+        /** 默认 6 秒：多数 HLS 分片 4~6 秒，卡超一个分片时长基本就是真卡了 */
+        const val DEF_STALL_SECS = 6
+        const val MIN_STALL_SECS = 2
+        const val MAX_STALL_SECS = 60
         // 直播源分片一般 5 秒一个：最小缓冲 15 秒 = 常备三个分片，
         // 最大 40 秒可吸收弱网抖动（超出直播窗口的部分会被自动忽略）。
         const val DEF_BUFFER_MIN = 15
@@ -89,6 +105,22 @@ class PlaybackSettings(context: Context) {
     var stallCooldownS: Int
         get() = sp.getInt(KEY_STALL_COOLDOWN, DEF_STALL_COOLDOWN)
         set(v) = sp.edit().putInt(KEY_STALL_COOLDOWN, v).apply()
+
+    /**
+     * 卡顿换源方式。
+     * true（默认）= 连续卡顿达到 [stallSwitchSecs] 秒就直接换下一条线路；
+     * false = 沿用「统计窗口内卡顿达到 [stallCount] 次」的旧判定。
+     */
+    var stallSwitchBySecs: Boolean
+        get() = sp.getBoolean(KEY_STALL_BY_SECS, DEF_STALL_BY_SECS)
+        set(v) = sp.edit().putBoolean(KEY_STALL_BY_SECS, v).apply()
+
+    /** 连续卡顿多少秒就换源（仅在 [stallSwitchBySecs] 打开时生效） */
+    var stallSwitchSecs: Int
+        get() = sp.getInt(KEY_STALL_SECS, DEF_STALL_SECS).coerceIn(MIN_STALL_SECS, MAX_STALL_SECS)
+        set(v) = sp.edit()
+            .putInt(KEY_STALL_SECS, v.coerceIn(MIN_STALL_SECS, MAX_STALL_SECS))
+            .apply()
 
     var bufferMinS: Int
         get() = sp.getInt(KEY_BUFFER_MIN, DEF_BUFFER_MIN)
@@ -218,6 +250,8 @@ class PlaybackSettings(context: Context) {
             .putInt(KEY_STALL_WINDOW, DEF_STALL_WINDOW)
             .putInt(KEY_STALL_COUNT, DEF_STALL_COUNT)
             .putInt(KEY_STALL_COOLDOWN, DEF_STALL_COOLDOWN)
+            .putBoolean(KEY_STALL_BY_SECS, DEF_STALL_BY_SECS)
+            .putInt(KEY_STALL_SECS, DEF_STALL_SECS)
             .putInt(KEY_BUFFER_MIN, DEF_BUFFER_MIN)
             .putInt(KEY_BUFFER_MAX, DEF_BUFFER_MAX)
             .putInt(KEY_PLAY_START, DEF_PLAY_START)

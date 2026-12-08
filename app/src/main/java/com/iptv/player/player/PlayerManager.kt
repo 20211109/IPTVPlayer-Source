@@ -313,6 +313,22 @@ class PlayerManager(
     private var lastErrorSwitchMs = 0L
     /** 当前线路开始起播的时刻：用来判断它是否已经拿到足够的起播窗口 */
     private var sourceStartAtMs = 0L
+
+    // ---------------- 播放质量回传 ----------------
+    /** 本次起播尝试对应的线路；null 表示当前没有进行中的尝试 */
+    private var attemptSource: Source? = null
+    /** 本次尝试的开始时刻（切源那一刻） */
+    private var attemptStartedAtMs = 0L
+    /** 首帧耗时（毫秒）；-1 表示这次尝试还没出过画面 */
+    private var attemptFfMs = -1L
+    /** 本次尝试是否遇到过真实故障：只在「始终没出画面」时用于判定失败 */
+    private var attemptFailed = false
+    /** 本次尝试内的重连次数，作为卡顿数上报 */
+    private var attemptStalls = 0
+    /** 本次尝试的会话标识：服务端按「会话 + 线路」去重，同一次起播只记一条 */
+    private var attemptSession = ""
+    /** 本次尝试的失败原因码（timeout / http_403 / segment_missing / decode 等），空表示未失败 */
+    private var attemptFailReason = ""
     /** 播放中的偶发分片 404：先静默回直播点恢复，连续多次则强制刷新播放列表 */
     private var silent404Count = 0
     private var lastSilent404Ms = 0L
@@ -576,6 +592,10 @@ class PlayerManager(
                 }
                 // 真正出画面：确认这条线路可用，进入锁台状态
                 if (state == Player.STATE_READY && player.playWhenReady) {
+                    // 质量回传：记录本次尝试的首帧耗时，只记第一次出画
+                    if (attemptSource != null && attemptFfMs < 0) {
+                        attemptFfMs = System.currentTimeMillis() - attemptStartedAtMs
+                    }
                     // 首次出画面：这条线路可用，记一次成功（播放中的重连不重复计入）
                     if (!hasEverPlayed) {
                         health.noteSuccess(currentSourceUrl())
@@ -687,6 +707,11 @@ class PlayerManager(
                     triggerAudioFallback(currentSource, currentAudioInfo())
                     return
                 }
+
+                // 质量回传：走到这里说明是本次尝试的真实故障，记下原因码（超时/403/分片缺失/解码失败）。
+                // 只做标记，不在这里上报——最迟在换线/退出时按「是否出过画面」统一判定，
+                // 中途自愈的情况仍然算成功样本。
+                noteAttemptFailure(PlaybackErrorUtils.failureReason(error))
 
                 // 错误文案节流上报，并附带错误码：用户截图即可定位，不再靠猜
                 if (!missingSegment && now - lastErrorReportMs >= 2500L) {
@@ -1316,6 +1341,85 @@ class PlayerManager(
     }
 
     /**
+     * 开始一次新的「起播尝试」：换台、换线都算一次独立尝试；
+     * 同一条线路的原地重连不另开一次，只计入这次的卡顿数。
+     *
+     * 之所以按「尝试」而不是按「频道」统计：同一条频道切到第二条线路后能不能播，
+     * 才是服务端最关心的信息；按频道合并会把「前面几条线路都挂」的情况抹平。
+     */
+    private fun beginAttempt(source: Source, startedAtMs: Long) {
+        attemptSource = source
+        attemptStartedAtMs = startedAtMs
+        attemptFfMs = -1L
+        attemptFailed = false
+        attemptStalls = 0
+        attemptSession = java.util.UUID.randomUUID().toString()
+        attemptFailReason = ""
+    }
+
+    /** 记下本次尝试的失败原因：只保留第一次，后续错误多半是它的连锁反应 */
+    private fun noteAttemptFailure(reason: String) {
+        if (attemptSource == null) return
+        attemptFailed = true
+        if (attemptFailReason.isBlank()) attemptFailReason = reason
+    }
+
+    /**
+     * 结束当前尝试并按规则上报。
+     *
+     * 判定门槛与服务端保持一致：
+     *  - 出过画面且观看满 5 秒 → 成功样本（带首帧耗时、卡顿次数、观看时长）；
+     *  - 一直没出画面且确实报过错 → 失败样本。
+     * 其余情况（出画面但只看了几秒、没出画面也没报错）不上报，避免污染统计。
+     */
+    private fun finishAttempt() {
+        val source = attemptSource ?: return
+        val startedAt = attemptStartedAtMs
+        val ffMs = attemptFfMs
+        val failed = attemptFailed
+        val stalls = attemptStalls
+        val session = attemptSession
+        val caps = attemptCaps()
+        val reason = attemptFailReason
+
+        attemptSource = null
+        attemptStartedAtMs = 0L
+        attemptFfMs = -1L
+        attemptFailed = false
+        attemptStalls = 0
+        attemptSession = ""
+        attemptFailReason = ""
+
+        val now = System.currentTimeMillis()
+        if (ffMs >= 0) {
+            // 观看时长从「首帧出现」开始算：起播等待不算观看，和用户主观感受一致
+            val watchS = (now - (startedAt + ffMs)) / 1000
+            if (watchS >= 5) {
+                // 能看但一直重连：带上卡顿标记，服务端据此算「虽成功但卡」
+                QualityReporter.report(
+                    source, true, ffMs, stalls, watchS, session, caps,
+                    if (stalls > 0) "stall" else ""
+                )
+            }
+        } else if (failed) {
+            QualityReporter.report(
+                source, false, -1L, stalls, (now - startedAt) / 1000, session, caps,
+                reason.ifBlank { "other" }
+            )
+        }
+    }
+
+    /** 上报用的解码能力标记：服务端按 hevc / h264 分组看质量 */
+    private fun attemptCaps(): String {
+        val mime = currentVideoMime() ?: return "unknown"
+        return when {
+            mime.contains("hevc", true) || mime.contains("h265", true) -> "hevc"
+            mime.contains("avc", true) || mime.contains("h264", true) -> "h264"
+            else -> "unknown"
+        }
+    }
+
+    /**
      * 真正执行切源：记录尝试、设置媒体源、从直播点起播。
      *
      * @param forcedKind 已确定的地址类型（探测回来后由 [deferSwitchForProbe] 传入）；
@@ -1340,6 +1444,9 @@ class PlayerManager(
             return
         }
 
+        // 换到新线路之前，先把上一次起播尝试的结果结算掉（换台、自动换线都走这里）
+        finishAttempt()
+
         triedIndices.add(index)
         currentSourceIndex = index
         currentSource = source
@@ -1352,6 +1459,8 @@ class PlayerManager(
         // 避免上一条线路的冷却/节流结论直接套到新线路上。
         sourceStartAtMs = lastSwitchTimeMs
         lastErrorSwitchMs = lastSwitchTimeMs
+        // 质量回传：新线路从这一刻开始算一次独立尝试
+        beginAttempt(source, sourceStartAtMs)
 
         val builder = MediaItem.Builder().setUri(source.url)
         // 只有确认是 HLS 才显式指定类型。无扩展名的 HLS 地址（/live/index?type=1）
@@ -1476,6 +1585,8 @@ class PlayerManager(
         if (currentMediaItem == null) return
         if (hasEverPlayed) return
         if (player.playbackState == Player.STATE_READY) return
+        // 质量回传：起播窗口内一直没出画面就是「起播超时」，只有一条线路也要记一次失败
+        noteAttemptFailure("timeout")
         val channel = currentChannel ?: return
         if (channel.sources.size <= 1) {
             // 只有一条线路时没有可换的目标，保持原线路继续重试
@@ -1695,6 +1806,8 @@ class PlayerManager(
         }
         reconnectAttempts++
         lastReconnectMs = now
+        // 质量回传：原线路重连次数直接当作本次尝试的卡顿次数
+        if (attemptSource != null) attemptStalls++
         // 轻度退避：从 0.5 秒起、最多 4 秒。用户还在看就一直恢复，
         // 不再因为「重试 5 次用尽」把人丢在黑屏里。
         mainHandler.postDelayed(reconnectRunnable, minOf(500L * reconnectAttempts, 4000L))
@@ -1745,6 +1858,8 @@ class PlayerManager(
     }
 
     fun release() {
+        // 质量回传：退出播放前把最后这次尝试结算掉（必须在 player.release() 之前取轨道信息）
+        finishAttempt()
         mainHandler.removeCallbacks(reconnectRunnable)
         mainHandler.removeCallbacks(freezeCheckRunnable)
         mainHandler.removeCallbacks(startWatchdogRunnable)

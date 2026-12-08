@@ -290,6 +290,9 @@ class PlaybackController(
         pm.setAudioOutputEnabled(host.playSettings.audioEnabled)
         // AC-3 / MP2 音轨自动交给软解内核（iptv-finder 源里很常见）
         pm.setAudioCompatEnabled(host.playSettings.audioCompat)
+        // 卡顿换源方式：开关打开 = 连续卡满设定秒数直接换线；关闭 = 沿用「窗口内卡顿次数」
+        val stallBySecs = host.playSettings.stallSwitchBySecs
+        val stallSecsMs = host.playSettings.stallSwitchSecs * 1000L
         lateinit var sd: StallDetector
         sd = StallDetector(
             onStall = stall@{
@@ -317,6 +320,9 @@ class PlaybackController(
             windowMs = host.playSettings.stallWindowS.coerceIn(1, 60) * 1000L,
             stallCountThreshold = host.playSettings.stallCount.coerceIn(1, 10),
             cooldownMs = host.playSettings.stallCooldownS.coerceIn(3, 60) * 1000L,
+            // 按秒数模式：单次缓冲卡满 N 秒立即换线；关闭时保持原来的 10 秒硬卡死门槛
+            switchBySeconds = stallBySecs,
+            hardStallMs = if (stallBySecs) stallSecsMs else StallDetector.DEFAULT_HARD_STALL_MS,
             // 用户主动暂停时不算卡顿，避免暂停久了被自动换线
             isPaused = { !pm.player.playWhenReady }
         )

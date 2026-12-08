@@ -74,6 +74,7 @@ class SettingsDialogController(
         val view = activity.layoutInflater.inflate(R.layout.dialog_settings, null)
         setupCollapsibleSections(view)
         val vWindow = view.findViewById<TextView>(R.id.vStallWindow)
+        val vStallSecs = view.findViewById<TextView>(R.id.vStallSecs)
         val vCount = view.findViewById<TextView>(R.id.vStallCount)
         val vCooldown = view.findViewById<TextView>(R.id.vCooldown)
         val vBufMin = view.findViewById<TextView>(R.id.vBufferMin)
@@ -85,6 +86,7 @@ class SettingsDialogController(
         val cbStats = view.findViewById<CheckBox>(R.id.cbShowStats)
         val cbInsecure = view.findViewById<CheckBox>(R.id.cbInsecureTls)
         val cbAutoSwitch = view.findViewById<CheckBox>(R.id.cbAutoSwitch)
+        val cbSwitchBySecs = view.findViewById<CheckBox>(R.id.cbSwitchBySecs)
         val spZoom = view.findViewById<Spinner>(R.id.spZoomMode)
         val vZoomScale = view.findViewById<TextView>(R.id.vZoomScale)
         val spDecoder = view.findViewById<Spinner>(R.id.spDecoder)
@@ -120,6 +122,11 @@ class SettingsDialogController(
 
         // 数值项：选中后按确定弹数字键盘，确认才写入 tag/text
         NumberFieldBinder.bind(activity, vWindow, "卡顿统计窗口", playSettings.stallWindowS, 1, 60, " 秒") { host.toast(it) }
+        // 卡顿持续秒数：开关打开时按它直接换源，关闭时不参与判定
+        NumberFieldBinder.bind(
+            activity, vStallSecs, "卡顿持续多少秒换源", playSettings.stallSwitchSecs,
+            PlaybackSettings.MIN_STALL_SECS, PlaybackSettings.MAX_STALL_SECS, " 秒"
+        ) { host.toast(it) }
         NumberFieldBinder.bind(activity, vCount, "窗口内卡顿几次后切源", playSettings.stallCount, 1, 10, " 次") { host.toast(it) }
         NumberFieldBinder.bind(activity, vCooldown, "切源冷却", playSettings.stallCooldownS, 3, 60, " 秒") { host.toast(it) }
         NumberFieldBinder.bind(activity, vRetry, "连续失败重试上限", playSettings.maxRetry, 1, 20, " 次") { host.toast(it) }
@@ -136,6 +143,7 @@ class SettingsDialogController(
         cbStats.isChecked = playSettings.showStats
         cbInsecure.isChecked = playSettings.insecureTls
         cbAutoSwitch.isChecked = playSettings.autoSwitchOnStall
+        cbSwitchBySecs.isChecked = playSettings.stallSwitchBySecs
         spZoom.setSelection(zoomValues.indexOf(playSettings.zoomMode).coerceAtLeast(0))
         spDecoder.setSelection(decoderValues.indexOf(playSettings.decoderPriority).coerceAtLeast(0))
         spRender.setSelection(renderValues.indexOf(playSettings.renderMode).coerceAtLeast(0))
@@ -162,6 +170,7 @@ class SettingsDialogController(
                 // 这一组只影响「播放引擎怎么建」与「卡顿检测策略」，
                 // 全部在 PlayerManager / StallDetector 构造时读取，改完必须重建才生效
                 val oldEngine = listOf(
+                    playSettings.stallSwitchBySecs, playSettings.stallSwitchSecs,
                     playSettings.stallWindowS, playSettings.stallCount, playSettings.stallCooldownS,
                     playSettings.bufferMinS, playSettings.bufferMaxS, playSettings.playStartMs,
                     playSettings.rebufferMs, playSettings.liveDelayS, playSettings.maxRetry
@@ -170,6 +179,9 @@ class SettingsDialogController(
                 playSettings.stallWindowS = NumberFieldBinder.valueOr(vWindow, PlaybackSettings.DEF_STALL_WINDOW)
                 playSettings.stallCount = NumberFieldBinder.valueOr(vCount, PlaybackSettings.DEF_STALL_COUNT)
                 playSettings.stallCooldownS = NumberFieldBinder.valueOr(vCooldown, PlaybackSettings.DEF_STALL_COOLDOWN)
+                playSettings.stallSwitchBySecs = cbSwitchBySecs.isChecked
+                playSettings.stallSwitchSecs =
+                    NumberFieldBinder.valueOr(vStallSecs, PlaybackSettings.DEF_STALL_SECS)
                 playSettings.bufferMinS = NumberFieldBinder.valueOr(vBufMin, PlaybackSettings.DEF_BUFFER_MIN)
                 playSettings.bufferMaxS = NumberFieldBinder.valueOr(vBufMax, PlaybackSettings.DEF_BUFFER_MAX)
                 playSettings.playStartMs = NumberFieldBinder.valueOr(vPlayStart, PlaybackSettings.DEF_PLAY_START)
@@ -205,6 +217,7 @@ class SettingsDialogController(
                 host.setStatsVisible(playSettings.showStats)
 
                 val engineNow = listOf(
+                    playSettings.stallSwitchBySecs, playSettings.stallSwitchSecs,
                     playSettings.stallWindowS, playSettings.stallCount, playSettings.stallCooldownS,
                     playSettings.bufferMinS, playSettings.bufferMaxS, playSettings.playStartMs,
                     playSettings.rebufferMs, playSettings.liveDelayS, playSettings.maxRetry

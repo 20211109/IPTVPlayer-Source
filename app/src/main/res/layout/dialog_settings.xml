@@ -54,6 +54,21 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
+            <!-- 卡顿持续 N 秒直接换源：开关 + 秒数 -->
+            <CheckBox
+                android:id="@+id/cbSwitchBySecs"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:buttonTint="@color/brand_cyan"
+                android:text="卡顿持续超过设定秒数，直接换直播源（关掉则按窗口内次数判定）"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
+
+            <LinearLayout style="@style/SettingRow">
+                <TextView style="@style/SettingLabel" android:text="卡顿持续多少秒换源" />
+                <TextView android:id="@+id/vStallSecs" style="@style/SettingValue" />
+            </LinearLayout>
+
             <!-- 卡顿统计窗口 -->
             <LinearLayout style="@style/SettingRow">
                 <TextView style="@style/SettingLabel" android:text="卡顿统计窗口(秒)" />
@@ -76,7 +91,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="窗口越短越严格：必须在更短时间内凑满设定次数才换线。想换得更快，就缩短窗口并把次数调少（次数设 1 = 单次卡顿即换，仍受切源冷却约束）。"
+                android:text="开关打开时只看「卡顿持续多少秒」：卡满就换线，最多黑屏这么久，上面的窗口与次数不再参与触发。开关关闭才回到旧判定：必须在窗口时间内凑满设定次数才换线（次数设 1 = 单次卡顿即换）。两种方式都受切源冷却约束。"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
 
@@ -99,7 +114,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="起播连不上（20 秒无画面）会自动换线路；已出画面后，持续缓冲 8 秒或反复卡顿也会换到下一条线路。换线带冷却与熔断，不会两条线路来回跳。关掉后只做原线路重连，不换线。"
+                android:text="起播连不上（20 秒无画面）会自动换线路；已出画面后，持续缓冲达到设定秒数（或按窗口次数判定）也会换到下一条线路。换线带冷却与熔断，不会两条线路来回跳。关掉后只做原线路重连，不换线。"
                 android:textColor="@color/text_secondary"
                 android:textSize="11sp" />
         </LinearLayout>

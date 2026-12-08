@@ -9,7 +9,13 @@ data class Source(
     var latencyMs: Long = -1,      // 测得的延时（毫秒），-1 表示未测/失败
     var speedKbps: Long = -1,      // 下载速率，用于评分补充
     var score: Int = Int.MAX_VALUE, // 历史遗留字段（保留用于读取旧配置，不再参与排序）
-    var available: Boolean = true
+    var available: Boolean = true,
+    /** 订阅服务端下发的线路 id（M3U 的 stream-id），为空表示这份源不支持质量回传 */
+    val streamId: String = "",
+    /** 订阅令牌：从列表地址 /sub/{token}/ 里解析出来，回传时用于鉴权 */
+    val reportToken: String = "",
+    /** 回传接口的站点根地址，例如 http://192.168.1.12:8000 */
+    val reportBase: String = ""
 ) {
     fun scoreText(): String = if (latencyMs >= 0) "${latencyMs}ms" else "未测"
 }

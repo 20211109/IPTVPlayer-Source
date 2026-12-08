@@ -32,11 +32,26 @@ class StallDetector(
      *
      * 从 8 秒放宽到 10 秒：HLS 分片普遍 6 秒，弱源拉一个分片要 8–12 秒是常态，
      * 卡在 8 秒等于把「正常慢分片」当成「线路废了」，换线反而让观众多黑屏一次。
+     *
+     * 设置里的「卡顿持续 N 秒直接换源」打开时，这里会换成用户填的秒数。
      */
-    private val hardStallMs: Long = 10_000L,
+    private val hardStallMs: Long = DEFAULT_HARD_STALL_MS,
+    /**
+     * true = 按「连续卡顿秒数」判定换源：单次缓冲卡满 [hardStallMs] 立即换线，
+     * 不再累计「窗口内卡顿次数」。
+     *
+     * 这是设置里「卡顿持续多少秒直接换源」开关在检测层的落地：电视上用户只能看到
+     * 画面一直转圈，等第二次、第三次卡顿才动作太迟钝；关掉开关则完全回到旧的次数判定。
+     */
+    private val switchBySeconds: Boolean = false,
     /** 用户是否主动暂停：暂停时不应把「停在缓冲态」算成卡顿，更不能因此换线 */
     private val isPaused: () -> Boolean = { false }
 ) : AnalyticsListener {
+
+    companion object {
+        /** 关闭「按秒数换源」时的硬卡死门槛：连续缓冲 10 秒才换线 */
+        const val DEFAULT_HARD_STALL_MS = 10_000L
+    }
 
     private val handler = Handler(Looper.getMainLooper())
     private val stallTimestamps = ArrayDeque<Long>()
@@ -97,7 +112,8 @@ class StallDetector(
                 buffering = false
                 handler.removeCallbacks(hardStallCheck)
                 wasPlaying = true
-                if (bufferedMs >= effectiveMinStallMs) recordStall(now)
+                // 按秒数模式只看「单次缓冲卡了多久」，恢复后不再累计次数
+                if (!switchBySeconds && bufferedMs >= effectiveMinStallMs) recordStall(now)
             }
             Player.STATE_BUFFERING -> {
                 if (isPaused()) {
@@ -167,8 +183,8 @@ class StallDetector(
     }
 
     /**
-     * @param hard true = 持续缓冲硬卡死，单次即触发；
-     *             false = 间歇卡顿恢复，累计到阈值才触发。
+     * @param hard true = 持续缓冲卡满设定秒数（硬卡死），单次即触发；
+     *             false = 间歇卡顿恢复，累计到窗口内次数阈值才触发（仅旧模式使用）。
      */
     private fun recordStall(now: Long, hard: Boolean = false) {
         // 先按窗口剔除过期记录：窗口被调短后，很久以前那次卡顿不能继续算进「窗口内次数」，
@@ -177,7 +193,8 @@ class StallDetector(
             stallTimestamps.removeFirst()
         }
         stallTimestamps.addLast(now)
-        val reached = hard || stallTimestamps.size >= stallCountThreshold
+        // 按秒数模式不累计次数，只有硬卡死一条触发路径
+        val reached = hard || (!switchBySeconds && stallTimestamps.size >= stallCountThreshold)
         if (!reached) return
         if (now - lastTriggerMs < cooldownMs) return
 

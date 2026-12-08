@@ -122,6 +122,49 @@ internal object PlaybackErrorUtils {
             code == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
 
     /**
+     * 把播放错误归一成上报用的原因码（质量回传的 `reason` 字段）。
+     *
+     * 只保留能指导运维的几类：超时 / 403 防盗链 / 分片缺失 / 解码失败 / 网络不通，
+     * 其余统一给 `other`。取值刻意用短英文常量，服务端可直接分组统计。
+     */
+    fun failureReason(error: PlaybackException): String {
+        val code = error.errorCode
+        if (code == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND) return "segment_missing"
+        if (code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
+            val status = httpStatus(error)
+            if (status != null) {
+                return when {
+                    status == 403 -> "http_403"
+                    status == 401 -> "http_401"
+                    status == 404 || status == 410 -> "segment_missing"
+                    status in 500..599 -> "http_5xx"
+                    else -> "http_$status"
+                }
+            }
+            // 拿不到 status 字段时退回文案判断（个别包装层不透传异常对象）
+            if (causeChainMentionsStatus(error, 403)) return "http_403"
+            if (causeChainMentionsStatus(error, 404)) return "segment_missing"
+            return "http_bad_status"
+        }
+        if (code == PlaybackException.ERROR_CODE_TIMEOUT ||
+            code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+        ) {
+            return "timeout"
+        }
+        if (code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+            code == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+        ) {
+            return "network"
+        }
+        if (isVideoDecodeErrorCode(code) || isAudioDecodeError(error) ||
+            code == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED
+        ) {
+            return "decode"
+        }
+        return "other"
+    }
+
+    /**
      * 判断错误是否由「音频解码器不支持」引起。
      * Media3 里音频/视频解码失败共用 4001(初始化失败)/4003(超出能力)/4004(格式不支持)，
      * 靠错误文案里的音频关键字区分；不能只凭错误码就把视频也关掉。
