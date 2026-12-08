@@ -22,12 +22,11 @@ import java.util.concurrent.TimeUnit
  */
 object QualityReporter {
 
-    private companion object {
-        const val REPORT_PATH = "/api/v1/playback/report"
-        /** 每分钟最多发这么多条，比服务端的 60 次留足余量 */
-        const val MAX_PER_MINUTE = 20
-        const val RATE_WINDOW_MS = 60_000L
-    }
+    private const val REPORT_PATH = "/api/v1/playback/report"
+
+    /** 每分钟最多发这么多条，比服务端的 60 次留足余量 */
+    private const val MAX_PER_MINUTE = 20
+    private const val RATE_WINDOW_MS = 60_000L
 
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
