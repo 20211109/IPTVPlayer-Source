@@ -472,6 +472,10 @@ class MainActivity : AppCompatActivity(), SettingsDialogController.Host, Playbac
         // 订阅源定时刷新：按设置档位排期，默认关闭时什么都不做
         scheduleSourceRefresh()
 
+        // 启动时按需重拉一次订阅：服务端排序变化（降权/新增源）只能靠重新
+        // 下载列表带进来，否则客户端会一直播旧顺序。
+        refreshSubscriptionOnStart()
+
         // TV 右上角时钟：进入界面先刷一次，之后每分钟更新
         if (isTvUi()) uiHandler.postDelayed(clockRunnable, 60_000L)
     }
@@ -1264,6 +1268,23 @@ class MainActivity : AppCompatActivity(), SettingsDialogController.Host, Playbac
         }
         sourceRefreshRunnable = runnable
         uiHandler.postDelayed(runnable, periodMs)
+    }
+
+    /**
+     * 启动时按需刷新订阅：距上次拉取超过 10 分钟就重拉一次。
+     *
+     * 为什么需要：服务端的线路排序（降权、新增源）只体现在新下载的列表里，
+     * 客户端不改数据就永远播旧顺序。定时刷新默认是关的，所以这里兜一层。
+     * 10 分钟内反复启动不会重复下载；下载失败由 performSourceRefresh 内部
+     * 保留旧缓存，不会把源刷空。
+     */
+    private fun refreshSubscriptionOnStart() {
+        val prefs = getSharedPreferences("iptv_start_refresh", MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        if (now - prefs.getLong("last_at", 0L) < 10 * 60_000L) return
+        if (repo.getPlaylistSources().none { it.enabled && it.url.startsWith("http", true) }) return
+        prefs.edit().putLong("last_at", now).apply()
+        performSourceRefresh(sourceRefreshSeq)
     }
 
     /**
