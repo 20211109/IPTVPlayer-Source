@@ -233,6 +233,8 @@ class PlayerManager(
     private var audioCompatApplied = false
     /** 当前线路是否已经因 HEVC（H.265）视频解码不支持而交给 VLC 兜底 */
     private var videoFallbackApplied = false
+    /** 当前线路是否已因 MPEG-2 视频轨（盒子无硬解、只会黑屏）被跳过 */
+    private var mpeg2SkipApplied = false
     /** 用户在设置里强制「仅视频、关闭音频」 */
     private var videoOnlyRequested = false
     /** 当前线路对象：音频兼容回退时界面需要 URL 去启动兜底内核 */
@@ -643,6 +645,15 @@ class PlayerManager(
             override fun onTracksChanged(tracks: Tracks) {
                 if (!suspended) notifyTrackInfo(tracks)
                 if (suspended) return
+                // MPEG-2 视频轨（老式 TS 直播流常见）：Android 盒子没有硬解，Exo 会「状态正常、
+                // 时间轴在走、进度条在动，但一帧画面都不出」。它既不报错，也检测不到无声，
+                // 只能按编码判定这条线路不可用，直接跳过换下一条（软解 MPEG-2 也跑不动）。
+                if (!mpeg2SkipApplied && hasMpeg2VideoTrack(tracks)) {
+                    mpeg2SkipApplied = true
+                    noteAttemptFailure("decode")
+                    // 单线路频道换不动，跳了只会原地打转，保留当前画面（让用户自己能看见问题）
+                    if ((currentChannel?.sources?.size ?: 0) > 1 && switchToNextSource(force = true)) return
+                }
                 // HEVC（H.265）视频轨被 Exo 判定不支持时，直接交给 VLC：
                 // VLC 自带 FFmpeg 可解 HEVC，硬解不可用会自动退回软解；音频保持正常。
                 // 这一路判断与音频兼容独立，不能因音频已回退就漏掉。
@@ -835,6 +846,10 @@ class PlayerManager(
      */
     private fun hasUnsupportedHevcTrack(tracks: Tracks): Boolean =
         PlaybackErrorUtils.hasUnsupportedHevcTrack(tracks)
+
+    /** 当前视频轨是否 MPEG-2：这类线路盒子解不了，只会黑屏，需直接跳过 */
+    private fun hasMpeg2VideoTrack(tracks: Tracks): Boolean =
+        PlaybackErrorUtils.hasMpeg2VideoTrack(tracks)
 
     /** 读取当前视频轨 mime，用于解码失败时确认是否 HEVC（同样优先认选中组） */
     private fun currentVideoMime(): String? {
@@ -1454,6 +1469,7 @@ class PlayerManager(
         suspended = false
         audioCompatApplied = false
         videoFallbackApplied = false
+        mpeg2SkipApplied = false
         lastSwitchTimeMs = System.currentTimeMillis()
         // 每条线路从这一刻开始计算自己的起播窗口；同时把「上次换线时间」归到此刻，
         // 避免上一条线路的冷却/节流结论直接套到新线路上。

@@ -91,6 +91,37 @@ internal object PlaybackErrorUtils {
     }
 
     /**
+     * MPEG-2 视频轨（老式 TS 直播流常见）。
+     *
+     * Android 电视盒子基本不提供 MPEG-2 硬解，Exo 拿到这种流的典型表现是：
+     * 状态一路走到 READY、时间轴照走、进度条在动，但**一帧画面都不出**（黑屏）。
+     * 既不会报错，也无法靠「无声」检测出来，只能按编码直接判定这条线路不可用。
+     */
+    fun isMpeg2Mime(mime: String?): Boolean {
+        if (mime.isNullOrBlank()) return false
+        return mime.equals("video/mpeg2", ignoreCase = true) ||
+            mime.equals("video/mp2v", ignoreCase = true)
+    }
+
+    /** 当前选中视频轨是否 MPEG-2（与 [hasUnsupportedHevcTrack] 同样只认选中组） */
+    fun hasMpeg2VideoTrack(tracks: Tracks): Boolean {
+        val videoGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+        val selected = videoGroups.filter { it.isSelected }
+        val target = if (selected.isNotEmpty()) selected else videoGroups
+        for (group in target) {
+            for (i in 0 until group.length) {
+                val mime = try {
+                    group.getTrackFormat(i).sampleMimeType
+                } catch (t: Throwable) {
+                    null
+                }
+                if (isMpeg2Mime(mime)) return true
+            }
+        }
+        return false
+    }
+
+    /**
      * 视频轨是否被 Exo 明确判定为不支持（支持时不触发兜底，避免影响正常 HEVC 频道）。
      *
      * 只看**当前选中**的轨道组：多视频轨的 HLS 里，未选中的 HEVC 轨不被支持时，
