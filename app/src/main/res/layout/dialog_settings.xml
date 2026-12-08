@@ -221,6 +221,22 @@
                 android:text="开启后播放页顶部常驻一行「缓冲：18 · 丢帧：3 · 4200 Kbps · 1920×1080 H.264 · AAC」，不随信息条自动收起。缓冲反复掉到 0~2 秒而丢帧不涨 = 加载跟不上（源或网络）；缓冲很足但丢帧持续暴涨 = 解码跟不上。"
                 android:textColor="@color/ui_text_tertiary"
                 android:textSize="11sp" />
+        <CheckBox
+                android:id="@+id/cbTelemetry"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:buttonTint="@color/brand_cyan"
+                android:text="回传播放质量(判断哪条线路播不了)"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="只发：线路编号、是否出画面、首帧耗时、卡顿次数、观看时长、解码能力。不发设备型号、账号、位置等任何信息；订阅令牌只发 SHA-256 哈希，不传明文。关掉后一个包都不发。"
+                android:textColor="@color/ui_text_tertiary"
+                android:textSize="11sp" />
         </LinearLayout>
 
         <!-- ============ 分组三：画面与解码 ============ -->

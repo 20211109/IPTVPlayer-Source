@@ -23,6 +23,7 @@ import com.iptv.player.data.Channel
 import com.iptv.player.data.Source
 import com.iptv.player.player.PlaybackTrackInfo
 import com.iptv.player.player.PlayerManager
+import com.iptv.player.player.QualityReporter
 import com.iptv.player.player.StallDetector
 import com.iptv.player.player.VlcFallbackPlayer
 
@@ -293,6 +294,8 @@ class PlaybackController(
             }
         }
         pm.maxRetry = host.playSettings.maxRetry
+        // 播放质量回传总开关：关掉后一个包都不发（不是发了被服务端忽略）
+        QualityReporter.enabledProvider = { host.playSettings.telemetryEnabled }
         pm.setAudioOutputEnabled(host.playSettings.audioEnabled)
         // AC-3 / MP2 音轨自动交给软解内核（iptv-finder 源里很常见）
         pm.setAudioCompatEnabled(host.playSettings.audioCompat)

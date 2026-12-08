@@ -27,6 +27,7 @@ class PlaybackSettings(context: Context) {
         // 网络抖一下也不必立刻转圈——这是「稳定优先」最有效的一个旋钮。
         const val KEY_LIVE_DELAY = "live_delay_s_v1"
         const val KEY_SHOW_STATS = "show_stats"                // 是否显示调试状态条
+        const val KEY_TELEMETRY = "telemetry_v1"               // 是否回传播放质量样本
         const val KEY_MAX_RETRY = "max_retry"                  // 连续失败熔断阈值
         // 换 key：改为「默认开启」。老版本里该键已写入 false，换 key 才能让新默认对老用户生效。
         const val KEY_INSECURE_TLS = "insecure_tls_v2"         // 是否忽略证书校验（自签名源）
@@ -150,6 +151,16 @@ class PlaybackSettings(context: Context) {
         get() = sp.getBoolean(KEY_SHOW_STATS, false)
         set(v) = sp.edit().putBoolean(KEY_SHOW_STATS, v).apply()
 
+    /**
+     * 播放质量回传：把起播/卡顿结果发给订阅服务端，用来判断哪条线路播不了。
+     *
+     * 默认开启；关掉后一个包都不会发（不是「发了被服务端忽略」）。
+     * 上报内容只有线路编号与播放结果，令牌以 SHA-256 哈希传输，不含任何设备信息。
+     */
+    var telemetryEnabled: Boolean
+        get() = sp.getBoolean(KEY_TELEMETRY, true)
+        set(v) = sp.edit().putBoolean(KEY_TELEMETRY, v).apply()
+
     var maxRetry: Int
         get() = sp.getInt(KEY_MAX_RETRY, DEF_MAX_RETRY)
         set(v) = sp.edit().putInt(KEY_MAX_RETRY, v).apply()
@@ -259,6 +270,7 @@ class PlaybackSettings(context: Context) {
             .putInt(KEY_LIVE_DELAY, DEF_LIVE_DELAY)
             .putInt(KEY_MAX_RETRY, DEF_MAX_RETRY)
             .putBoolean(KEY_SHOW_STATS, false)
+            .putBoolean(KEY_TELEMETRY, true)
             .putBoolean(KEY_INSECURE_TLS, true)
             .putBoolean(KEY_AUTO_SWITCH, true)
             .putBoolean(KEY_AUDIO_COMPAT, true)

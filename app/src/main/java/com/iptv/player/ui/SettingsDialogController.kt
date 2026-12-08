@@ -84,6 +84,7 @@ class SettingsDialogController(
         val vLiveDelay = view.findViewById<TextView>(R.id.vLiveDelay)
         val vRetry = view.findViewById<TextView>(R.id.vMaxRetry)
         val cbStats = view.findViewById<CheckBox>(R.id.cbShowStats)
+        val cbTelemetry = view.findViewById<CheckBox>(R.id.cbTelemetry)
         val cbInsecure = view.findViewById<CheckBox>(R.id.cbInsecureTls)
         val cbAutoSwitch = view.findViewById<CheckBox>(R.id.cbAutoSwitch)
         val cbSwitchBySecs = view.findViewById<CheckBox>(R.id.cbSwitchBySecs)
@@ -141,6 +142,7 @@ class SettingsDialogController(
         NumberFieldBinder.bind(activity, vZoomScale, "自定义缩放", playSettings.zoomScalePct, 50, 200, " %") { host.toast(it) }
 
         cbStats.isChecked = playSettings.showStats
+        cbTelemetry.isChecked = playSettings.telemetryEnabled
         cbInsecure.isChecked = playSettings.insecureTls
         cbAutoSwitch.isChecked = playSettings.autoSwitchOnStall
         cbSwitchBySecs.isChecked = playSettings.stallSwitchBySecs
@@ -189,6 +191,7 @@ class SettingsDialogController(
                 playSettings.liveDelayS = NumberFieldBinder.valueOr(vLiveDelay, PlaybackSettings.DEF_LIVE_DELAY)
                 playSettings.maxRetry = NumberFieldBinder.valueOr(vRetry, PlaybackSettings.DEF_MAX_RETRY)
                 playSettings.showStats = cbStats.isChecked
+                playSettings.telemetryEnabled = cbTelemetry.isChecked
                 playSettings.autoSwitchOnStall = cbAutoSwitch.isChecked
                 playSettings.zoomMode = zoomValues[spZoom.selectedItemPosition.coerceIn(0, zoomValues.size - 1)]
                 playSettings.zoomScalePct = NumberFieldBinder.valueOr(vZoomScale, PlaybackSettings.DEF_ZOOM_SCALE).coerceIn(50, 200)

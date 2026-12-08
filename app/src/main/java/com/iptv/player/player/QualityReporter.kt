@@ -6,6 +6,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -29,6 +30,13 @@ object QualityReporter {
     private const val RATE_WINDOW_MS = 60_000L
 
     private val jsonType = "application/json; charset=utf-8".toMediaType()
+
+    /**
+     * 是否允许上报。由播放器初始化时注入「设置里那个开关」的读取逻辑，
+     * 关掉后连请求都不发（不是发出去再被服务端忽略）。
+     */
+    @Volatile
+    var enabledProvider: () -> Boolean = { true }
 
     /** 单线程队列：保证上报顺序、不占用主线程，也不会并发打满连接 */
     private val executor = Executors.newSingleThreadExecutor { runnable ->
@@ -72,11 +80,13 @@ object QualityReporter {
         val base = source.reportBase.trimEnd('/')
         val token = source.reportToken
         if (base.isBlank() || token.isBlank()) return
+        if (!enabledProvider()) return
         if (!allowSend(System.currentTimeMillis())) return
 
         val body = try {
             JSONObject().apply {
-                put("token", token)
+                // 令牌只发哈希：服务端按 token_hash 反查订阅，库里和日志里都不会出现明文令牌
+                put("token", sha256Hex(token))
                 put("stream_id", streamId)
                 put("ok", ok)
                 // 没出画面时首帧耗时无意义，显式给 null，别让服务端把 -1 当数据统计
@@ -119,5 +129,13 @@ object QualityReporter {
             sentAt.add(now)
         }
         return true
+    }
+
+    /** 令牌哈希：64 位小写十六进制。服务端据此反查订阅，库里不落明文令牌 */
+    private fun sha256Hex(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
+        val hex = StringBuilder(digest.size * 2)
+        for (b in digest) hex.append("%02x".format(b))
+        return hex.toString()
     }
 }
