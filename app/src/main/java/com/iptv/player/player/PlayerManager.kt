@@ -237,15 +237,8 @@ class PlayerManager(
     /** 当前线路是否已因 MPEG-2 视频轨（盒子无硬解、只会黑屏）被跳过 */
     private var mpeg2SkipApplied = false
     /**
-     * 起播缓冲门槛：取用户设定与 1 秒中较小的那个。
-     *
-     * Media3 只能在创建播放器时设定 LoadControl（运行期无法替换），所以这里直接按
-     * 「起播优先」取值。播放中抗抖动由 bufferMinMs（默认 5 秒）与
-     * bufferForPlaybackAfterRebufferMs 负责，本条只决定「攒够多少秒就开播」，
-     * 对低配盒子的稳定性影响很小。
+     * 候选线路连接预热：与播放器共用同一个 OkHttp 客户端，连接池才能真正复用
      */
-    private val fastStartBufferMs: Int = minOf(bufferForPlaybackMs, 1000)
-    /** 候选线路连接预热：与播放器共用同一个 OkHttp 客户端，连接池才能真正复用 */
     private val connectionWarmup: ConnectionWarmup by lazy { ConnectionWarmup(okHttp) }
     /** 用户在设置里强制「仅视频、关闭音频」 */
     private var videoOnlyRequested = false
@@ -540,7 +533,9 @@ class PlayerManager(
                     .setBufferDurationsMs(
                         bufferMinMs,
                         bufferMaxMs,
-                        fastStartBufferMs,
+                        // 起播缓冲完全按用户设定：Media3 的 LoadControl 只能在创建时定一次，
+                        // 无法做到「起播 1 秒、出画后恢复设定」，所以不做任何钳制
+                        bufferForPlaybackMs,
                         bufferForPlaybackAfterRebufferMs
                     )
                     // 时间优先：按"可播放秒数"而非字节数管理缓冲，直播弱网更稳
