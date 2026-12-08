@@ -236,10 +236,15 @@ class PlayerManager(
     private var videoFallbackApplied = false
     /** 当前线路是否已因 MPEG-2 视频轨（盒子无硬解、只会黑屏）被跳过 */
     private var mpeg2SkipApplied = false
-    /** 起播阶段用的缓冲门槛：比用户设定更短，出画后立即恢复（见 [applyStartBuffer]） */
+    /**
+     * 起播缓冲门槛：取用户设定与 1 秒中较小的那个。
+     *
+     * Media3 只能在创建播放器时设定 LoadControl（运行期无法替换），所以这里直接按
+     * 「起播优先」取值。播放中抗抖动由 bufferMinMs（默认 5 秒）与
+     * bufferForPlaybackAfterRebufferMs 负责，本条只决定「攒够多少秒就开播」，
+     * 对低配盒子的稳定性影响很小。
+     */
     private val fastStartBufferMs: Int = minOf(bufferForPlaybackMs, 1000)
-    /** 当前 LoadControl 是否正处在「起播短缓冲」状态 */
-    private var fastBufferApplied = false
     /** 候选线路连接预热：与播放器共用同一个 OkHttp 客户端，连接池才能真正复用 */
     private val connectionWarmup: ConnectionWarmup by lazy { ConnectionWarmup(okHttp) }
     /** 用户在设置里强制「仅视频、关闭音频」 */
@@ -535,7 +540,7 @@ class PlayerManager(
                     .setBufferDurationsMs(
                         bufferMinMs,
                         bufferMaxMs,
-                        bufferForPlaybackMs,
+                        fastStartBufferMs,
                         bufferForPlaybackAfterRebufferMs
                     )
                     // 时间优先：按"可播放秒数"而非字节数管理缓冲，直播弱网更稳
@@ -607,8 +612,6 @@ class PlayerManager(
                     }
                     // 首次出画面：这条线路可用，记一次成功（播放中的重连不重复计入）
                     if (!hasEverPlayed) {
-                        // 已经出画：把起播短缓冲恢复成用户设定，保证后续抗抖动能力
-                        applyStartBuffer(false)
                         health.noteSuccess(currentSourceUrl())
                         // 记住「这个频道上次看的是哪条线路」：下次起播优先按 URL 找回它，
                         // 服务端重排/删掉前面的线路也不会串到别的线路上
@@ -1529,8 +1532,6 @@ class PlayerManager(
         // 新线路重新开始，贴边退避的冷却也一起清零
         lastEdgeNudgeMs = 0L
 
-        // 起播用短缓冲（见 applyStartBuffer），必须在 prepare 之前设好才生效
-        applyStartBuffer(true)
         player.setMediaItem(mediaItem, positionMs)
         player.prepare()
         player.playWhenReady = true
@@ -1547,34 +1548,6 @@ class PlayerManager(
 
         channel.selectedIndex = index
         onSourceChanged?.invoke(source, index, channel.sources.size)
-    }
-
-    /**
-     * 起播短缓冲：把「攒够多少秒才开播」临时降到 1 秒，出画后立刻恢复用户设定。
-     *
-     * Media3 要等缓冲够 bufferForPlaybackMs 才开播，用户设 1.5 秒时哪怕首帧早就到了
-     * 也要再等半秒。短缓冲只作用于起播这一瞬，出画即恢复，因此不会削弱播放中的抗抖动
-     * 能力（低配盒子不会因为这一下更容易卡）。
-     */
-    private fun applyStartBuffer(fast: Boolean) {
-        if (fastBufferApplied == fast) return
-        fastBufferApplied = fast
-        val playBuffer = if (fast) fastStartBufferMs else bufferForPlaybackMs
-        try {
-            player.setLoadControl(
-                DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(
-                        bufferMinMs,
-                        bufferMaxMs,
-                        playBuffer,
-                        bufferForPlaybackAfterRebufferMs
-                    )
-                    .setPrioritizeTimeOverSizeThresholds(true)
-                    .build()
-            )
-        } catch (t: Throwable) {
-            // 参数不被接受就沿用原 LoadControl，绝不因此影响播放
-        }
     }
 
     /**

@@ -41,10 +41,17 @@ class ConnectionWarmup(private val client: OkHttpClient) {
             for (url in targets) {
                 if (generation.get() != gen) return@execute
                 val key = hostKey(url) ?: continue
-                synchronized(warmed) {
-                    if (warmed.contains(key)) continue
-                    warmed.add(key)
+                // 注意：不要在 synchronized 的 lambda 里直接 continue（内联 lambda 跳出是实验特性，
+                // 编译不过），改成先算出「这一轮是否需要预热」再判断
+                val firstTime = synchronized(warmed) {
+                    if (warmed.contains(key)) {
+                        false
+                    } else {
+                        warmed.add(key)
+                        true
+                    }
                 }
+                if (!firstTime) continue
                 try {
                     // HEAD 拿不到内容也没关系：连接建立完就已经达到目的
                     client.newCall(Request.Builder().url(url).head().build())
