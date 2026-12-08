@@ -88,6 +88,8 @@ class PlaybackController(
         fun applyAspectCrop(silent: Boolean = false, force: Boolean = false)
         fun scheduleAutoCrop(delayMs: Long)
         fun friendlyError(raw: String, code: Int): String
+        /** 服务端指出本地订阅已过期：立刻重新拉取一次订阅列表 */
+        fun refreshPlaylistNow()
         fun runOnUi(block: () -> Unit)
     }
 
@@ -296,6 +298,11 @@ class PlaybackController(
         pm.maxRetry = host.playSettings.maxRetry
         // 播放质量回传总开关：关掉后一个包都不发（不是发了被服务端忽略）
         QualityReporter.enabledProvider = { host.playSettings.telemetryEnabled }
+        // 服务端回执说「这份订阅里的线路已经对不上」时，立刻重拉一次列表，
+        // 否则客户端会一直拿着已下线的旧地址反复失败（已在 5 分钟内限频）
+        QualityReporter.onStaleSubscription = {
+            host.runOnUi { host.refreshPlaylistNow() }
+        }
         pm.setAudioOutputEnabled(host.playSettings.audioEnabled)
         // AC-3 / MP2 音轨自动交给软解内核（iptv-finder 源里很常见）
         pm.setAudioCompatEnabled(host.playSettings.audioCompat)

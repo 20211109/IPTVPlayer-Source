@@ -1267,6 +1267,14 @@ class MainActivity : AppCompatActivity(), SettingsDialogController.Host, Playbac
     }
 
     /**
+     * 服务端提示订阅已过期（上报回执带 refresh）：立刻跑一轮刷新。
+     * 与定时刷新共用同一套逻辑，成功后会静默 resync 正在播放的频道。
+     */
+    override fun refreshPlaylistNow() {
+        performSourceRefresh(sourceRefreshSeq)
+    }
+
+    /**
      * 执行一轮订阅源刷新：只下载 URL 类型且已启用的源。
      * 下载失败或解析不到频道时保留本地缓存（什么都不写），绝不把源清空。
      * 成功后静默就地更新内存里的频道线路，不重建列表、不弹提示、不打断观看；

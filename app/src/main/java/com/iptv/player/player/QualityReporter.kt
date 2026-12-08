@@ -38,6 +38,20 @@ object QualityReporter {
     @Volatile
     var enabledProvider: () -> Boolean = { true }
 
+    /**
+     * 服务端回执里带 `refresh` 时回调：说明本地订阅里的线路 id 已经对不上了
+     * （服务端删源/换号），需要立刻重新下载订阅列表。
+     * 回调在后台线程触发，调用方自己切主线程；同一设备 5 分钟内最多触发一次。
+     */
+    @Volatile
+    var onStaleSubscription: (() -> Unit)? = null
+
+    /** 订阅过期提示的最小间隔：避免每条上报都触发一次下载 */
+    private const val STALE_NOTIFY_GAP_MS = 5 * 60_000L
+
+    @Volatile
+    private var lastStaleNotifyAt = 0L
+
     /** 单线程队列：保证上报顺序、不占用主线程，也不会并发打满连接 */
     private val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "quality-report").apply { isDaemon = true }
@@ -113,12 +127,34 @@ object QualityReporter {
                 .post(body.toRequestBody(jsonType))
                 .build()
             client.newCall(request).execute().use { response ->
-                // 响应体直接丢弃：失败（令牌失效/服务端关闭遥测）不需要重试
-                response.body?.close()
+                // 服务端可能回 {"ok":true,"refresh":true} 表示这份订阅已经过期
+                val text = try {
+                    response.body?.string().orEmpty()
+                } catch (t: Throwable) {
+                    ""
+                }
+                if (text.contains("\"refresh\"")) {
+                    val stale = try {
+                        JSONObject(text).optBoolean("refresh", false)
+                    } catch (t: Throwable) {
+                        false
+                    }
+                    if (stale) notifyStaleSubscription()
+                }
             }
         } catch (t: Throwable) {
             // 网络不可用、地址不通都属于正常情况，静默忽略
         }
+    }
+
+    /** 订阅已过期：通知调用方重新下载列表（5 分钟内最多一次） */
+    private fun notifyStaleSubscription() {
+        val now = System.currentTimeMillis()
+        synchronized(sentAt) {
+            if (now - lastStaleNotifyAt < STALE_NOTIFY_GAP_MS) return
+            lastStaleNotifyAt = now
+        }
+        onStaleSubscription?.invoke()
     }
 
     /** 本地限频：一分钟内超过上限就放弃这次上报 */
