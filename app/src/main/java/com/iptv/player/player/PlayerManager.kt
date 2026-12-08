@@ -29,6 +29,7 @@ import com.iptv.player.config.HttpCompat
 import com.iptv.player.config.HlsPlaylistCleanInterceptor
 import com.iptv.player.data.Channel
 import com.iptv.player.data.Source
+import com.iptv.player.net.ConnectionWarmup
 import okhttp3.OkHttpClient
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegAudioRenderer
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegVideoRenderer
@@ -235,6 +236,12 @@ class PlayerManager(
     private var videoFallbackApplied = false
     /** 当前线路是否已因 MPEG-2 视频轨（盒子无硬解、只会黑屏）被跳过 */
     private var mpeg2SkipApplied = false
+    /** 起播阶段用的缓冲门槛：比用户设定更短，出画后立即恢复（见 [applyStartBuffer]） */
+    private val fastStartBufferMs: Int = minOf(bufferForPlaybackMs, 1000)
+    /** 当前 LoadControl 是否正处在「起播短缓冲」状态 */
+    private var fastBufferApplied = false
+    /** 候选线路连接预热：与播放器共用同一个 OkHttp 客户端，连接池才能真正复用 */
+    private val connectionWarmup: ConnectionWarmup by lazy { ConnectionWarmup(okHttp) }
     /** 用户在设置里强制「仅视频、关闭音频」 */
     private var videoOnlyRequested = false
     /** 当前线路对象：音频兼容回退时界面需要 URL 去启动兜底内核 */
@@ -600,6 +607,8 @@ class PlayerManager(
                     }
                     // 首次出画面：这条线路可用，记一次成功（播放中的重连不重复计入）
                     if (!hasEverPlayed) {
+                        // 已经出画：把起播短缓冲恢复成用户设定，保证后续抗抖动能力
+                        applyStartBuffer(false)
                         health.noteSuccess(currentSourceUrl())
                         // 记住「这个频道上次看的是哪条线路」：下次起播优先按 URL 找回它，
                         // 服务端重排/删掉前面的线路也不会串到别的线路上
@@ -1520,9 +1529,13 @@ class PlayerManager(
         // 新线路重新开始，贴边退避的冷却也一起清零
         lastEdgeNudgeMs = 0L
 
+        // 起播用短缓冲（见 applyStartBuffer），必须在 prepare 之前设好才生效
+        applyStartBuffer(true)
         player.setMediaItem(mediaItem, positionMs)
         player.prepare()
         player.playWhenReady = true
+        // 预热下一条候选线路：把 DNS/TCP/TLS 握手提前做掉，真正切过去时省几百毫秒
+        warmupNextSources(channel, index)
 
         // 每次切源都重新布防起播看门狗（关键修复）：
         // 旧实现只在 MainActivity.openChannel 布防一次，播放器内部换线后没有兜底，
@@ -1534,6 +1547,49 @@ class PlayerManager(
 
         channel.selectedIndex = index
         onSourceChanged?.invoke(source, index, channel.sources.size)
+    }
+
+    /**
+     * 起播短缓冲：把「攒够多少秒才开播」临时降到 1 秒，出画后立刻恢复用户设定。
+     *
+     * Media3 要等缓冲够 bufferForPlaybackMs 才开播，用户设 1.5 秒时哪怕首帧早就到了
+     * 也要再等半秒。短缓冲只作用于起播这一瞬，出画即恢复，因此不会削弱播放中的抗抖动
+     * 能力（低配盒子不会因为这一下更容易卡）。
+     */
+    private fun applyStartBuffer(fast: Boolean) {
+        if (fastBufferApplied == fast) return
+        fastBufferApplied = fast
+        val playBuffer = if (fast) fastStartBufferMs else bufferForPlaybackMs
+        try {
+            player.setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(
+                        bufferMinMs,
+                        bufferMaxMs,
+                        playBuffer,
+                        bufferForPlaybackAfterRebufferMs
+                    )
+                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .build()
+            )
+        } catch (t: Throwable) {
+            // 参数不被接受就沿用原 LoadControl，绝不因此影响播放
+        }
+    }
+
+    /**
+     * 预热最近的候选线路（不含当前这条）。失败静默，不影响任何播放逻辑。
+     */
+    private fun warmupNextSources(channel: Channel, currentIndex: Int) {
+        val urls = try {
+            rankedIndices(channel, excludeTried = true)
+                .filter { it != currentIndex }
+                .take(2)
+                .mapNotNull { channel.sources.getOrNull(it)?.url }
+        } catch (t: Throwable) {
+            emptyList()
+        }
+        if (urls.isNotEmpty()) connectionWarmup.warm(urls)
     }
 
     /**
