@@ -91,7 +91,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="开关打开时只看「卡顿持续多少秒」：卡满就换线，最多黑屏这么久，上面的窗口与次数不再参与触发。开关关闭才回到旧判定：必须在窗口时间内凑满设定次数才换线（次数设 1 = 单次卡顿即换）。两种方式都受切源冷却约束。"
+                android:text="开关打开时只看「卡顿持续多少秒」：卡满就换线，最多黑屏这么久；连续换线的间隔也等于这个秒数，上面的窗口、次数与切源冷却都不再参与。开关关闭才回到旧判定：必须在窗口时间内凑满设定次数，并且受切源冷却约束（次数设 1 = 单次卡顿即换）。"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
 

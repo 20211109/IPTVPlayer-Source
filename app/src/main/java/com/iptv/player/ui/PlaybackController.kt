@@ -253,7 +253,13 @@ class PlaybackController(
         val minBufferMs = minS * 1000
         val playStart = host.playSettings.playStartMs.coerceIn(200, minBufferMs)
         val rebuffer = host.playSettings.rebufferMs.coerceIn(200, minBufferMs)
-        val cooldownMs = host.playSettings.stallCooldownS.coerceIn(2, 60) * 1000L
+        // 卡顿换源方式：开关打开 = 连续卡满设定秒数直接换线；关闭 = 沿用「窗口内卡顿次数」
+        val stallBySecs = host.playSettings.stallSwitchBySecs
+        val stallSecsMs = host.playSettings.stallSwitchSecs * 1000L
+        // 按秒数模式：连续换线的冷却也用同一个秒数，
+        // 否则会出现「卡 3 秒已经判定，却还要再等切源冷却 10 秒」的割裂感。
+        val cooldownMs =
+            if (stallBySecs) stallSecsMs else host.playSettings.stallCooldownS.coerceIn(2, 60) * 1000L
         // 直播延迟：0 = 交给 Media3 自动判断（约 3 个分片），>0 = 按用户设定的秒数往后站
         val liveDelayMs =
             host.playSettings.liveDelayS.coerceIn(0, PlaybackSettings.MAX_LIVE_DELAY) * 1000
@@ -290,9 +296,6 @@ class PlaybackController(
         pm.setAudioOutputEnabled(host.playSettings.audioEnabled)
         // AC-3 / MP2 音轨自动交给软解内核（iptv-finder 源里很常见）
         pm.setAudioCompatEnabled(host.playSettings.audioCompat)
-        // 卡顿换源方式：开关打开 = 连续卡满设定秒数直接换线；关闭 = 沿用「窗口内卡顿次数」
-        val stallBySecs = host.playSettings.stallSwitchBySecs
-        val stallSecsMs = host.playSettings.stallSwitchSecs * 1000L
         lateinit var sd: StallDetector
         sd = StallDetector(
             onStall = stall@{
@@ -319,7 +322,7 @@ class PlaybackController(
             },
             windowMs = host.playSettings.stallWindowS.coerceIn(1, 60) * 1000L,
             stallCountThreshold = host.playSettings.stallCount.coerceIn(1, 10),
-            cooldownMs = host.playSettings.stallCooldownS.coerceIn(3, 60) * 1000L,
+            cooldownMs = cooldownMs,
             // 按秒数模式：单次缓冲卡满 N 秒立即换线；关闭时保持原来的 10 秒硬卡死门槛
             switchBySeconds = stallBySecs,
             hardStallMs = if (stallBySecs) stallSecsMs else StallDetector.DEFAULT_HARD_STALL_MS,
