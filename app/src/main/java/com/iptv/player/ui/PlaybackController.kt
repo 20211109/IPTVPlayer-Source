@@ -323,6 +323,9 @@ class PlaybackController(
             // 按秒数模式：单次缓冲卡满 N 秒立即换线；关闭时保持原来的 10 秒硬卡死门槛
             switchBySeconds = stallBySecs,
             hardStallMs = if (stallBySecs) stallSecsMs else StallDetector.DEFAULT_HARD_STALL_MS,
+            // 按秒数模式不设起播宽限：wasPlaying 已排除首屏缓冲，
+            // 再压 8 秒会让「卡 N 秒换源」在切台后 8 秒内完全失效。
+            graceMs = if (stallBySecs) 0L else 8_000L,
             // 用户主动暂停时不算卡顿，避免暂停久了被自动换线
             isPaused = { !pm.player.playWhenReady }
         )

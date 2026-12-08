@@ -196,7 +196,9 @@ class StallDetector(
         // 按秒数模式不累计次数，只有硬卡死一条触发路径
         val reached = hard || (!switchBySeconds && stallTimestamps.size >= stallCountThreshold)
         if (!reached) return
-        if (now - lastTriggerMs < cooldownMs) return
+        // 按秒数模式不再叠加本层冷却：换线准入已由 SourceSwitchPolicy 统一把关，
+        // 两层各扣一次「切源冷却」会让「卡 3 秒就换」实际变成 20 秒才换。
+        if (!switchBySeconds && now - lastTriggerMs < cooldownMs) return
 
         lastTriggerMs = now
         stallTimestamps.clear()
