@@ -1679,6 +1679,34 @@ class MainActivity : AppCompatActivity(), SettingsDialogController.Host, Playbac
         }
     }
 
+    /** 自动跳台限速与上限：整片频道都不可播时不能无限跳下去 */
+    private var autoHopAtMs = 0L
+    private var autoHopCount = 0
+    private var autoHopInFlight = false
+
+    /**
+     * 频道只有一条线路、且这条线路播不出来时的兜底：自动切到下一个频道。
+     *
+     * 为什么需要：单线路频道没有备用源可换，换源逻辑只能判「所有线路均无法播放」，
+     * 用户就会一直盯着一个放不了的台。这里改成直接跳下一个，和遥控上下键同一套流程。
+     * 限速 3 秒、连续最多 5 个，避免整个列表都不可播时一路跳到底、毫无反馈。
+     */
+    override fun advanceToNextChannelOnFailure() {
+        if (pagePlayer.visibility != View.VISIBLE) return
+        val now = System.currentTimeMillis()
+        if (now - autoHopAtMs < 3_000L) return
+        if (autoHopCount >= 5) {
+            toast("连续多个频道都无法播放，已停止自动换台")
+            return
+        }
+        autoHopAtMs = now
+        autoHopCount++
+        autoHopInFlight = true
+        toast("本频道没有可用线路，已自动切到下一个频道")
+        switchLiveChannel(1)
+        autoHopInFlight = false
+    }
+
     /**
      * 直播页换台：相对「当前正在播放的频道」切到上/下一个。
      * 只做交互层的事（更新焦点卡、滚动列表），最终仍复用 openChannel，
@@ -1722,6 +1750,9 @@ class MainActivity : AppCompatActivity(), SettingsDialogController.Host, Playbac
 
     /** 打开频道开始播放（起播流程见 [PlaybackController.openChannel]） */
     override fun openChannel(channel: Channel) {
+        // 用户手动换台时清零自动跳台计数；自动跳台自身引起的 openChannel 不清零，
+        // 否则「连续跳台上限」永远触发不了，整个列表都不可播时会一直跳。
+        if (!autoHopInFlight) autoHopCount = 0
         playback.openChannel(channel)
     }
 

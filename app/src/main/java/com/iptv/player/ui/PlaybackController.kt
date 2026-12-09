@@ -90,6 +90,8 @@ class PlaybackController(
         fun friendlyError(raw: String, code: Int): String
         /** 服务端指出本地订阅已过期：立刻重新拉取一次订阅列表 */
         fun refreshPlaylistNow()
+        /** 当前频道只有一条线路且播不出来：自动切到下一个频道 */
+        fun advanceToNextChannelOnFailure()
         fun runOnUi(block: () -> Unit)
     }
 
@@ -422,8 +424,15 @@ class PlaybackController(
         }
         pm.onGiveUp = { msg ->
             host.runOnUi {
-                host.toast(msg)
-                host.setStatus(msg, R.color.red)
+                // 只有一条线路、又没有备用源可换：与其让用户盯着失败的台，直接切到下一个频道。
+                // 多线路频道维持原行为（提示后留在当前频道，等用户手动换源或稍后重试）。
+                val singleSource = (host.currentChannel?.sources?.size ?: 0) <= 1
+                if (singleSource) {
+                    host.advanceToNextChannelOnFailure()
+                } else {
+                    host.toast(msg)
+                    host.setStatus(msg, R.color.red)
+                }
             }
         }
 
