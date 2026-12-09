@@ -422,17 +422,12 @@ class PlaybackController(
         pm.onError = { msg, code ->
             host.runOnUi { host.setStatus(host.friendlyError(msg, code), R.color.red) }
         }
-        pm.onGiveUp = { msg ->
+        pm.onGiveUp = { _ ->
             host.runOnUi {
-                // 只有一条线路、又没有备用源可换：与其让用户盯着失败的台，直接切到下一个频道。
-                // 多线路频道维持原行为（提示后留在当前频道，等用户手动换源或稍后重试）。
-                val singleSource = (host.currentChannel?.sources?.size ?: 0) <= 1
-                if (singleSource) {
-                    host.advanceToNextChannelOnFailure()
-                } else {
-                    host.toast(msg)
-                    host.setStatus(msg, R.color.red)
-                }
+                // 这个频道的线路已经全部试过、确认播不出来：不管是一条线还是多条线，
+                // 都直接跳到下一个频道。让用户盯着一个放不了的台没有任何意义，
+                // 限速与连续跳台上限由 Host 侧负责（3 秒一次、最多连续 5 个）。
+                host.advanceToNextChannelOnFailure()
             }
         }
 

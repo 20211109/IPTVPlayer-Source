@@ -1685,10 +1685,10 @@ class MainActivity : AppCompatActivity(), SettingsDialogController.Host, Playbac
     private var autoHopInFlight = false
 
     /**
-     * 频道只有一条线路、且这条线路播不出来时的兜底：自动切到下一个频道。
+     * 当前频道的线路全部播不出来时的兜底：自动切到下一个频道。
      *
-     * 为什么需要：单线路频道没有备用源可换，换源逻辑只能判「所有线路均无法播放」，
-     * 用户就会一直盯着一个放不了的台。这里改成直接跳下一个，和遥控上下键同一套流程。
+     * 为什么需要：换源逻辑判「所有线路均无法播放」后，用户就会一直盯着一个放不了的台；
+     * 这里改成直接跳下一个，和遥控上下键同一套流程。
      * 限速 3 秒、连续最多 5 个，避免整个列表都不可播时一路跳到底、毫无反馈。
      */
     override fun advanceToNextChannelOnFailure() {
