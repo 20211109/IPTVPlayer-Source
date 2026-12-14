@@ -40,17 +40,24 @@ object QualityReporter {
 
     /**
      * 服务端回执里带 `refresh` 时回调：说明本地订阅里的线路 id 已经对不上了
-     * （服务端删源/换号），需要立刻重新下载订阅列表。
-     * 回调在后台线程触发，调用方自己切主线程；同一设备 5 分钟内最多触发一次。
+     * （服务端已剔除该线路/删源/换号），需要立刻重新下载订阅列表。
+     * 回调在后台线程触发，调用方自己切主线程。
      */
     @Volatile
     var onStaleSubscription: (() -> Unit)? = null
 
-    /** 订阅过期提示的最小间隔：避免每条上报都触发一次下载 */
-    private const val STALE_NOTIFY_GAP_MS = 5 * 60_000L
+    /** 订阅过期提示的最小间隔：同一时刻连续失败只刷新一次，20 秒足够避免请求风暴 */
+    private const val STALE_NOTIFY_GAP_MS = 20_000L
+
+    /** 10 分钟内自动刷新上限：防止极端情况下反复失败把服务端和网络打满 */
+    private const val STALE_NOTIFY_WINDOW_MS = 10 * 60_000L
+    private const val STALE_NOTIFY_LIMIT = 6
 
     @Volatile
     private var lastStaleNotifyAt = 0L
+
+    /** 最近 10 分钟内的自动刷新时刻，用于整体限频 */
+    private val staleNotifyAt = mutableListOf<Long>()
 
     /** 单线程队列：保证上报顺序、不占用主线程，也不会并发打满连接 */
     private val executor = Executors.newSingleThreadExecutor { runnable ->
@@ -147,12 +154,15 @@ object QualityReporter {
         }
     }
 
-    /** 订阅已过期：通知调用方重新下载列表（5 分钟内最多一次） */
+    /** 订阅已过期：通知调用方重新下载列表（20 秒内最多一次，10 分钟内最多 6 次） */
     private fun notifyStaleSubscription() {
         val now = System.currentTimeMillis()
         synchronized(sentAt) {
             if (now - lastStaleNotifyAt < STALE_NOTIFY_GAP_MS) return
+            staleNotifyAt.removeAll { now - it > STALE_NOTIFY_WINDOW_MS }
+            if (staleNotifyAt.size >= STALE_NOTIFY_LIMIT) return
             lastStaleNotifyAt = now
+            staleNotifyAt.add(now)
         }
         onStaleSubscription?.invoke()
     }
